@@ -39,6 +39,12 @@ const meta = (l: Extract<CmsState, { mode: 'list' }>['listing']) => {
   const end = start + l.rows.length - 1;
   return `Showing ${start === end ? start : `${start}–${end}`} of ${l.total}`;
 };
+
+// Scope-aware links: a scoped child keeps its `?account_id=…` on every link it
+// builds, so navigating within it stays under the same parent.
+const sq = state.scopeQuery ? `&${state.scopeQuery}` : '';
+const listHref = state.scopeQuery ? `${basePath}?${state.scopeQuery}` : basePath;
+const nav = state.scopeNav;
 ---
 
 <div class="ac-cms">
@@ -49,9 +55,19 @@ const meta = (l: Extract<CmsState, { mode: 'list' }>['listing']) => {
     </Alert>
   ))}
 
+  {nav && (
+    <nav class="ac-breadcrumb" aria-label="Breadcrumb">
+      <a class="ac-breadcrumb__link" href={nav.parentListHref}>{nav.parentListLabel}</a>
+      <span class="ac-breadcrumb__sep" aria-hidden="true">›</span>
+      <a class="ac-breadcrumb__link" href={nav.parentViewHref}>{nav.parentLabel}</a>
+      <span class="ac-breadcrumb__sep" aria-hidden="true">›</span>
+      <a class="ac-breadcrumb__link" href={listHref}>{cap(plural)}</a>
+    </nav>
+  )}
+
   {state.mode === 'form' ? (
     <div class="ac-page">
-      <a class="ac-page__back" href={basePath}>‹ Back to {plural.toLowerCase()}</a>
+      <a class="ac-page__back" href={listHref}>‹ Back to {nav ? `${nav.parentLabel}’s ${plural.toLowerCase()}` : plural.toLowerCase()}</a>
       <h1 class="ac-page__title">{cap(title)}</h1>
       {state.formMode === 'create' && config.labels?.createNote && (
         <p class="ac-page__meta">{config.labels.createNote}</p>
@@ -81,10 +97,10 @@ const meta = (l: Extract<CmsState, { mode: 'list' }>['listing']) => {
     </div>
   ) : state.mode === 'view' ? (
     <div class="ac-page ac-page--narrow">
-      <a class="ac-page__back" href={basePath}>‹ Back to {plural.toLowerCase()}</a>
+      <a class="ac-page__back" href={listHref}>‹ Back to {nav ? `${nav.parentLabel}’s ${plural.toLowerCase()}` : plural.toLowerCase()}</a>
       <div class="ac-page__header">
         <h1 class="ac-page__title">{cap(title)}</h1>
-        {state.canEdit && <a class="ac-page__cta" href={`${basePath}?action=edit&id=${encodeURIComponent(String(state.id))}`}>Edit</a>}
+        {state.canEdit && <a class="ac-page__cta" href={`${basePath}?action=edit&id=${encodeURIComponent(String(state.id))}${sq}`}>Edit</a>}
       </div>
       <dl class="ac-detail">
         {state.items.map((item) => (
@@ -111,7 +127,7 @@ const meta = (l: Extract<CmsState, { mode: 'list' }>['listing']) => {
         basePath={basePath}
       >
         {state.canCreate && !state.trash && (
-          <a slot="actions" class="ac-page__cta" href={`${basePath}?action=new`}>
+          <a slot="actions" class="ac-page__cta" href={`${basePath}?action=new${sq}`}>
             {config.labels?.newCta ?? `+ New ${singular}`}
           </a>
         )}

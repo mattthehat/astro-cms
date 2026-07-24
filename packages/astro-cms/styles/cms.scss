@@ -40,6 +40,31 @@ $cell-variants: (
     color: $text;
 }
 
+// ─── Breadcrumb (scoped child resources) ─────────────────────────────────────
+
+.ac-breadcrumb {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.8125rem;
+
+    &__link {
+        color: $text-muted;
+        text-decoration: none;
+
+        &:hover { color: $primary; text-decoration: underline; }
+
+        &:last-child { color: $text; }
+    }
+
+    &__sep {
+        color: $text-muted;
+        opacity: 0.6;
+    }
+}
+
 // ─── Page chrome (heading, meta, CTAs) ───────────────────────────────────────
 
 .ac-page {

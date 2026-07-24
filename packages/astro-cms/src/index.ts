@@ -9,6 +9,9 @@ export {
 export type {
   ResourceConfig,
   BulkAction,
+  ScopeConfig,
+  ChildLink,
+  ScopeNav,
   CmsHooks,
   CmsContext,
   CmsUser,

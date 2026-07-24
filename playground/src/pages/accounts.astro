@@ -1,0 +1,20 @@
+---
+import { Cms, runCmsResource } from '@mattthehat/astro-cms';
+import Layout from '../layouts/Layout.astro';
+import { accounts } from '../resources/accounts';
+import { adapter } from '../lib/adapter';
+
+const result = await runCmsResource(accounts, {
+  request: Astro.request,
+  url: Astro.url,
+  cookies: Astro.cookies,
+  adapter,
+});
+
+if ('redirect' in result) return Astro.redirect(result.redirect);
+if ('response' in result) return result.response;
+---
+
+<Layout title="Accounts">
+  <Cms config={accounts} state={result.state} url={Astro.url} />
+</Layout>

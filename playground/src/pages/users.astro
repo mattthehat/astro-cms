@@ -1,0 +1,26 @@
+---
+import { Cms, runCmsResource } from '@mattthehat/astro-cms';
+import Layout from '../layouts/Layout.astro';
+import { users } from '../resources/users';
+import { adapter } from '../lib/adapter';
+
+// The parent id travels as a query param; the page reads it and hands it to the
+// CMS as scope. Everything else (guarding, stamping, filtering) is automatic.
+const accountId = Astro.url.searchParams.get('account_id');
+if (!accountId) return Astro.redirect('/accounts');
+
+const result = await runCmsResource(users, {
+  request: Astro.request,
+  url: Astro.url,
+  cookies: Astro.cookies,
+  adapter,
+  scope: { account_id: accountId },
+});
+
+if ('redirect' in result) return Astro.redirect(result.redirect);
+if ('response' in result) return result.response;
+---
+
+<Layout title="Users">
+  <Cms config={users} state={result.state} url={Astro.url} />
+</Layout>

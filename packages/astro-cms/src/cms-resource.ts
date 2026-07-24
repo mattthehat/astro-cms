@@ -60,6 +60,53 @@ export type CmsHooks<D> = {
   bulk?: Record<string, (ids: CmsId[], ctx: CmsContext) => HookRedirect>
 }
 
+/**
+ * Marks a resource as a child scoped to a parent row (e.g. users belonging to
+ * an account). When a scope value is supplied at run time the list is filtered
+ * to that parent, new rows are stamped with it, and every edit/view/delete is
+ * refused for a row that belongs to a different parent.
+ */
+export type ScopeConfig = {
+  /** The foreign-key column on this table, e.g. 'account_id'. Also the run-context scope key. */
+  column: string
+  /** Describe the parent for the breadcrumb and back links (navigation only) */
+  parent?: {
+    table: string
+    idColumn: string
+    /** The parent resource's route, e.g. '/admin/accounts' */
+    basePath: string
+    /** Column on the parent row to show in the breadcrumb; falls back to its id */
+    labelColumn?: string
+    /** Singular noun for the parent, e.g. 'account' */
+    singular?: string
+    /** Plural noun for the parent list link; derived from `singular` if omitted */
+    plural?: string
+  }
+}
+
+/** A link from a parent row to one of its scoped child resources */
+export type ChildLink = {
+  label: string
+  /** The child resource's route, e.g. '/admin/users' */
+  basePath: string
+  /** Query param the child reads its scope from; defaults to the parent's id column */
+  param?: string
+  /** lucide icon name */
+  icon?: string
+}
+
+/** Breadcrumb + heading context handed to the view when a child is scoped */
+export type ScopeNav = {
+  /** e.g. 'Acme Ltd' — how the parent row is named */
+  parentLabel: string
+  /** Link to the parent list, e.g. '/admin/accounts' */
+  parentListHref: string
+  /** Link to the parent's view screen */
+  parentViewHref: string
+  /** Parent list link text, e.g. 'Accounts' */
+  parentListLabel: string
+}
+
 /** A button offered above the table once rows are selected */
 export type BulkAction = {
   key: string
@@ -110,6 +157,10 @@ export type ResourceConfig<FM extends CmsFieldMap = CmsFieldMap> = {
    * selection entirely. Defaults to a single Delete when `canDelete` allows it.
    */
   bulkActions?: (ctx: CmsContext) => BulkAction[]
+  /** Make this a child resource scoped to a parent row (see ScopeConfig) */
+  scope?: ScopeConfig
+  /** Links from each row of this (parent) resource to its scoped children */
+  children?: ChildLink[]
   hooks?: CmsHooks<ResourceData<FM>>
   /**
    * Gate creating new rows on the current user. When it returns false the
@@ -142,6 +193,12 @@ export type CmsRunContext = {
   user?: CmsUser | null
   cookies: AstroCookies
   adapter: CmsAdapter
+  /**
+   * Scope values for a child resource, keyed by column, e.g. `{ account_id: 42 }`.
+   * The consumer reads these from the request (a query param, a route param, the
+   * session) and passes them in. Only the column named by `config.scope` is used.
+   */
+  scope?: Record<string, CmsId>
 }
 
 export type ListingData = {
@@ -152,8 +209,20 @@ export type ListingData = {
   perPage: number
 }
 
+/** Fields present in every mode so the view can preserve and describe a scope */
+type ScopedState = {
+  /**
+   * The scope as a query string (e.g. `account_id=42`), or '' when unscoped.
+   * The view appends it to the links it builds so navigating a child keeps the
+   * parent context. Engine-built links (row actions, form action) already carry it.
+   */
+  scopeQuery: string
+  /** Breadcrumb context when this is a scoped child; absent otherwise */
+  scopeNav?: ScopeNav
+}
+
 export type CmsState =
-  | {
+  | (ScopedState & {
       mode: 'list'
       listing: ListingData
       filters: CmsFilters
@@ -179,16 +248,16 @@ export type CmsState =
       softDelete: boolean
       /** Currently showing soft-deleted rows */
       trash: boolean
-    }
-  | {
+    })
+  | (ScopedState & {
       mode: 'form'
       formMode: 'create' | 'edit'
       form: ReturnType<typeof formConfigFor>
       values: Record<string, string | boolean>
       errors: FieldErrors
       serverError?: string
-    }
-  | { mode: 'view'; id: CmsId; items: ViewItem[]; canEdit: boolean }
+    })
+  | (ScopedState & { mode: 'view'; id: CmsId; items: ViewItem[]; canEdit: boolean })
 
 /**
  * A ready-made Response the page should return as-is — currently only the CSV
@@ -272,10 +341,17 @@ const versionToken = (value: unknown): string =>
  * comes back with the submission without needing a hidden field (which would
  * mean reading the request body before parseForm gets it).
  */
-const versionedForm = (form: FormConfig, basePath: string, id: CmsId, token: string): FormConfig => ({
+const versionedForm = (form: FormConfig, basePath: string, id: CmsId, token: string, scopeSuffix = ''): FormConfig => ({
   ...form,
-  action: `${basePath}?action=edit&id=${encodeURIComponent(String(id))}&_v=${encodeURIComponent(token)}`,
+  action: `${basePath}?action=edit&id=${encodeURIComponent(String(id))}&_v=${encodeURIComponent(token)}${scopeSuffix}`,
 })
+
+/** Drops the scope (FK) field from a form — it is set from the parent, not typed in */
+const hideScopeField = (form: FormConfig, column: string | undefined): FormConfig => {
+  if (!column || !(column in form.fields)) return form
+  const { [column]: _removed, ...rest } = form.fields
+  return { ...form, fields: rest }
+}
 
 /** Naive English pluralisation — enough for resource nouns; override via `plural` */
 export const pluralise = (s: string): string => {
@@ -293,8 +369,10 @@ export const resourcePlural = (config: ResourceConfig): string => config.plural 
  */
 const listPath = (basePath: string, params: URLSearchParams): string => {
   const keep = new URLSearchParams(params)
+  // Drop the per-row params; the scope and list state (page/sort/filters) stay
   keep.delete('action')
   keep.delete('id')
+  keep.delete('_v')
   const query = keep.toString()
   return query ? `${basePath}?${query}` : basePath
 }
@@ -303,23 +381,33 @@ const listPath = (basePath: string, params: URLSearchParams): string => {
 const idParam = (row: CmsRow, idColumn: string) => encodeURIComponent(String(row[idColumn]))
 
 const defaultActions = (
-  config: Pick<ResourceConfig, 'basePath' | 'idColumn' | 'singular'>,
+  config: Pick<ResourceConfig, 'basePath' | 'idColumn' | 'singular' | 'children'>,
   canEdit: boolean,
   canDelete: boolean,
-  trash = false
-): RowAction[] => [
+  trash = false,
+  /** Appended to every self-link so a scoped child keeps its parent context */
+  scopeQuery = ''
+): RowAction[] => {
+  const suffix = scopeQuery ? `&${scopeQuery}` : ''
+  return [
   // Deleted rows are restored, not edited
   ...(trash && canDelete
     ? [{
         label: 'Restore',
         icon: 'lucide:rotate-ccw',
-        formAction: (row) => `${config.basePath}?action=restore&trash=1&id=${idParam(row, config.idColumn)}`,
+        formAction: (row) => `${config.basePath}?action=restore&trash=1&id=${idParam(row, config.idColumn)}${suffix}`,
       } as RowAction]
     : []),
   // Edit is dropped for read-only resources (canEdit === false)
   ...(canEdit && !trash
-    ? [{ label: 'Edit', icon: 'lucide:pencil', href: (row) => `${config.basePath}?action=edit&id=${idParam(row, config.idColumn)}` } as RowAction]
+    ? [{ label: 'Edit', icon: 'lucide:pencil', href: (row) => `${config.basePath}?action=edit&id=${idParam(row, config.idColumn)}${suffix}` } as RowAction]
     : []),
+  // Links into each child resource, scoped to this row (e.g. "Manage users")
+  ...((config.children ?? []).map((child) => ({
+    label: child.label,
+    icon: child.icon,
+    href: (row) => `${child.basePath}?${child.param ?? config.idColumn}=${idParam(row, config.idColumn)}`,
+  } as RowAction))),
   // Likewise Delete, for resources the user may not remove from
   ...(canDelete
     ? [{
@@ -327,13 +415,14 @@ const defaultActions = (
         icon: 'lucide:trash-2',
         variant: 'danger',
         // trash=1 tells the engine this is the real delete, not another soft one
-        formAction: (row) => `${config.basePath}?action=delete${trash ? '&trash=1' : ''}&id=${idParam(row, config.idColumn)}`,
+        formAction: (row) => `${config.basePath}?action=delete${trash ? '&trash=1' : ''}&id=${idParam(row, config.idColumn)}${suffix}`,
         confirm: trash
           ? `Permanently delete this ${config.singular}? This cannot be undone.`
           : `Delete this ${config.singular}?`,
       } as RowAction]
     : []),
-]
+  ]
+}
 
 /**
  * Runs a CMS resource for the current request. Handles delete/create/edit and
@@ -349,11 +438,26 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
 
   const { request, url, adapter } = ctx
   const params = url.searchParams
-  // The soft-delete and concurrency columns are read back, so they must be selected
+
+  // ── Scope (child resources) ───────────────────────────────────────────────
+  // A scoped resource is pinned to a parent row: `config.scope.column` names the
+  // FK, and the value comes from the run context. When absent the resource
+  // behaves normally (an unscoped, all-rows view).
+  const scopeColumn = config.scope?.column
+  const scopeValue = scopeColumn ? ctx.scope?.[scopeColumn] : undefined
+  const scoped = scopeColumn !== undefined && scopeValue !== undefined && scopeValue !== ''
+  /** The scope as a query string, appended to self-links so navigation keeps it */
+  const scopeQuery = scoped ? `${scopeColumn}=${encodeURIComponent(String(scopeValue))}` : ''
+  const scopeSuffix = scopeQuery ? `&${scopeQuery}` : ''
+  /** A list path that keeps both the current params and the scope */
+  const scopedList = () => listPath(basePath, params)
+
+  // The soft-delete, concurrency and scope columns are read back, so they must be selected
   const select = [...new Set([
     ...selectColumns(fields, idColumn),
     ...(softDelete ? [softDelete.column] : []),
     ...(concurrency ? [concurrency.column] : []),
+    ...(scopeColumn ? [scopeColumn] : []),
   ])]
   const cms: CmsContext = { request, url, user: ctx.user ?? null, flash: (items) => setFlash(ctx.cookies, items) }
   const action = params.get('action') // null | 'new' | 'edit' | 'view' | 'delete' | 'restore' | 'bulk' | 'export' | custom
@@ -369,6 +473,32 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
   /** Whether a row read back from the adapter is soft-deleted */
   const isDeleted = (row: CmsRow): boolean =>
     softDelete !== undefined && row[softDelete.column] !== null && row[softDelete.column] !== undefined && row[softDelete.column] !== ''
+
+  /**
+   * Confirms a row belongs to the current scope. A forged `?id=` pointing at
+   * another parent's row must not be editable, viewable or deletable, so every
+   * single-row mutation runs this first. Unscoped resources always pass.
+   */
+  const inScope = async (rowId: CmsId): Promise<boolean> => {
+    if (!scoped) return true
+    const row = await adapter.findOne(table, idColumn, rowId, [idColumn, scopeColumn!])
+    return row !== null && String(row[scopeColumn!]) === String(scopeValue)
+  }
+
+  /** Builds the breadcrumb for a scoped child, fetching the parent row to name it */
+  const buildScopeNav = async (): Promise<ScopeNav | undefined> => {
+    const parent = config.scope?.parent
+    if (!scoped || !parent) return undefined
+    const cols = [...new Set([parent.idColumn, ...(parent.labelColumn ? [parent.labelColumn] : [])])]
+    const row = await adapter.findOne(parent.table, parent.idColumn, scopeValue!, cols)
+    const label = parent.labelColumn && row ? String(row[parent.labelColumn] ?? scopeValue) : String(scopeValue)
+    return {
+      parentLabel: label,
+      parentListHref: parent.basePath,
+      parentListLabel: cap(parent.plural ?? (parent.singular ? pluralise(parent.singular) : 'parent')),
+      parentViewHref: `${parent.basePath}?action=view&id=${encodeURIComponent(String(scopeValue))}`,
+    }
+  }
 
   const bulkActions: BulkAction[] = config.bulkActions
     ? config.bulkActions(cms)
@@ -404,8 +534,10 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
     // Blocked server-side, not just hidden in the UI — the POST is forgeable
     if (!canDelete) {
       cms.flash([{ variant: 'error', message: `You don’t have permission to delete this ${singular}.` }])
-      return { redirect: basePath }
+      return { redirect: scopedList() }
     }
+    // A forged id belonging to another parent must not be deletable
+    if (!(await inScope(id))) return { redirect: scopedList() }
     const blocked = await hooks?.beforeDelete?.(id, cms)
     if (typeof blocked === 'string') return { redirect: blocked }
     // In the trash view Delete means "really delete"; elsewhere soft delete stamps the column
@@ -417,33 +549,39 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
     const after = await hooks?.afterDelete?.(id, cms)
     if (typeof after === 'string') return { redirect: after }
     cms.flash([{ variant: 'success', message: `${cap(singular)} deleted.` }])
-    return { redirect: listPath(basePath, params) }
+    return { redirect: scopedList() }
   }
 
   if (post && action === 'restore' && id !== null && softDelete) {
     if (!canDelete) {
       cms.flash([{ variant: 'error', message: `You don’t have permission to restore this ${singular}.` }])
-      return { redirect: basePath }
+      return { redirect: scopedList() }
     }
+    if (!(await inScope(id))) return { redirect: scopedList() }
     await adapter.update(table, idColumn, id, { [softDelete.column]: null })
     cms.flash([{ variant: 'success', message: `${cap(singular)} restored.` }])
-    return { redirect: listPath(basePath, params) }
+    return { redirect: scopedList() }
   }
 
   if (post && action === 'bulk') {
     // No parseForm here, so the body is ours to read directly
     const body = await request.formData()
-    const ids = body.getAll('ids').map((v) => parseId(String(v))).filter((v): v is CmsId => v !== null)
+    const submitted = body.getAll('ids').map((v) => parseId(String(v))).filter((v): v is CmsId => v !== null)
     const key = String(body.get('bulk') ?? '')
     const chosen = bulkActions.find((a) => a.key === key)
 
-    if (!chosen || ids.length === 0) return { redirect: listPath(basePath, params) }
+    // Drop any forged id that belongs to another parent before touching anything
+    const ids = scoped
+      ? (await Promise.all(submitted.map(async (each) => ((await inScope(each)) ? each : null)))).filter((v): v is CmsId => v !== null)
+      : submitted
+
+    if (!chosen || ids.length === 0) return { redirect: scopedList() }
 
     const custom = hooks?.bulk?.[key]
     if (custom) {
       const r = await custom(ids, cms)
       if (typeof r === 'string') return { redirect: r }
-      return { redirect: listPath(basePath, params) }
+      return { redirect: scopedList() }
     }
 
     if (key === 'delete') {
@@ -463,10 +601,18 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
 
   if (isFormView) {
     const creating = action === 'new'
-    const formCfg = formConfigFor(fields, creating ? 'add' : 'edit')
+    // The scope column is set from the parent, never edited on the form
+    const formCfg = hideScopeField(formConfigFor(fields, creating ? 'add' : 'edit'), scoped ? scopeColumn : undefined)
+    const scopeNav = await buildScopeNav()
     let values: Record<string, string | boolean> = {}
     let errors: FieldErrors = {}
     let serverError: string | undefined
+
+    // A forged edit id belonging to another parent must not resolve
+    if (!creating && id !== null && !(await inScope(id))) {
+      cms.flash([{ variant: 'warning', message: `That ${singular} no longer exists.` }])
+      return { redirect: scopedList() }
+    }
 
     const result = await parseForm({ request, config: formCfg })
     if (result?.success) {
@@ -475,6 +621,8 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
         let row = rowFromForm(result.data, fields)
         const now = new Date()
         if (creating) {
+          // Stamp the FK so a new child always lands under the current parent
+          if (scoped) row[scopeColumn!] = scopeValue
           if (timestamps?.created) row[timestamps.created] = now
           if (timestamps?.updated) row[timestamps.updated] = now
           if (hooks?.beforeInsert) row = await hooks.beforeInsert(row, cms)
@@ -487,17 +635,19 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
             const current = await adapter.findOne(table, idColumn, id, select)
             if (!current) {
               cms.flash([{ variant: 'warning', message: `That ${singular} no longer exists.` }])
-              return { redirect: basePath }
+              return { redirect: scopedList() }
             }
             if (versionToken(current[concurrency.column]) !== (params.get('_v') ?? '')) {
               return {
                 state: {
                   mode: 'form',
                   formMode: 'edit',
-                  form: versionedForm(formCfg, basePath, id, versionToken(current[concurrency.column])),
+                  form: versionedForm(formCfg, basePath, id, versionToken(current[concurrency.column]), scopeSuffix),
                   values: result.data as Record<string, string | boolean>,
                   errors: {},
                   serverError: `This ${singular} was changed by someone else while you were editing. Reload to see the current version — saving now would overwrite their changes.`,
+                  scopeQuery,
+                  scopeNav,
                 },
               }
             }
@@ -509,7 +659,7 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
           if (typeof r === 'string') return { redirect: r }
         }
         cms.flash([{ variant: 'success', message: `${cap(singular)} saved.` }])
-        return { redirect: basePath }
+        return { redirect: scopedList() }
       } catch (err) {
         const mapped = adapter.mapError(err, fields)
         errors = mapped.errors ?? {}
@@ -527,27 +677,27 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
       const row = await adapter.findOne(table, idColumn, id, select)
       if (!row || isDeleted(row)) {
         cms.flash([{ variant: 'warning', message: `That ${singular} no longer exists.` }])
-        return { redirect: basePath }
+        return { redirect: scopedList() }
       }
       values = rowToFormValues(row, fields)
-      if (concurrency) form = versionedForm(formCfg, basePath, id, versionToken(row[concurrency.column]))
+      if (concurrency) form = versionedForm(formCfg, basePath, id, versionToken(row[concurrency.column]), scopeSuffix)
     } else if (!creating && id !== null && concurrency) {
       // Re-rendering after a validation failure — keep the token the form posted with
-      form = versionedForm(formCfg, basePath, id, params.get('_v') ?? '')
+      form = versionedForm(formCfg, basePath, id, params.get('_v') ?? '', scopeSuffix)
     }
 
-    return { state: { mode: 'form', formMode: creating ? 'create' : 'edit', form, values, errors, serverError } }
+    return { state: { mode: 'form', formMode: creating ? 'create' : 'edit', form, values, errors, serverError, scopeQuery, scopeNav } }
   }
 
   // ── View (read-only) ─────────────────────────────────────────────────────────
 
   if (action === 'view' && id !== null) {
     const row = await adapter.findOne(table, idColumn, id, select)
-    if (!row || isDeleted(row)) {
+    if (!row || isDeleted(row) || !(await inScope(id))) {
       cms.flash([{ variant: 'warning', message: `That ${singular} no longer exists.` }])
-      return { redirect: basePath }
+      return { redirect: scopedList() }
     }
-    return { state: { mode: 'view', id, items: viewItemsFor(applyComputed(row, fields), fields), canEdit } }
+    return { state: { mode: 'view', id, items: viewItemsFor(applyComputed(row, fields), fields), canEdit, scopeQuery, scopeNav: await buildScopeNav() } }
   }
 
   // ── List ─────────────────────────────────────────────────────────────────────
@@ -572,11 +722,14 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
   const listable = listableColumns(fields)
   const visibleColumns = parseColumns(params, listable.map((c) => c.key), defaultVisibleColumns(fields))
 
-  // Soft delete rides on the existing `nonempty` filter, so every adapter that
-  // implements the interface supports it without knowing the concept exists
+  // Soft delete rides on the existing `nonempty` filter, and scope on the
+  // `select` (equality) filter — so every adapter that implements the interface
+  // supports both without knowing the concepts exist. Scope is applied as a
+  // forced filter the query string cannot remove.
   const listFilters: FilterState[] = [
     ...filterStatesFrom(params, filters),
     ...(softDelete ? [{ type: 'nonempty' as const, column: softDelete.column, state: (trash ? 'set' : 'unset') as 'set' | 'unset' }] : []),
+    ...(scoped ? [{ type: 'select' as const, column: scopeColumn!, value: String(scopeValue) }] : []),
   ]
 
   const csvEnabled = config.csv !== undefined && config.csv !== false
@@ -620,7 +773,7 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
       filters,
       searchColumns,
       order,
-      actions: config.rowActions ? config.rowActions(cms) : defaultActions(config, canEdit, canDelete, trash),
+      actions: config.rowActions ? config.rowActions(cms) : defaultActions(config, canEdit, canDelete, trash, scopeQuery),
       columns: tableColumns(fields, visibleColumns),
       canCreate,
       idColumn,
@@ -631,6 +784,8 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
       csv: csvEnabled,
       softDelete: softDelete !== undefined,
       trash,
+      scopeQuery,
+      scopeNav: await buildScopeNav(),
     },
   }
 }

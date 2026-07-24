@@ -17,4 +17,19 @@ export const adapter = memoryAdapter({
     { id: 11, artist: 'Slint', venue: 'The Fleece', city: 'Bristol', date: new Date('2026-07-29T20:00:00'), price: 26, sold_out: 1, notes: 'Spiderland anniversary' },
     { id: 12, artist: 'Cocteau Twins', venue: 'Royal Albert Hall', city: 'London', date: new Date('2026-12-05T20:00:00'), price: 55, sold_out: 1, notes: 'Reunion show' },
   ],
+  // Parent resource
+  accounts: [
+    { id: 1, name: 'Acme Ltd', plan: 'pro', created_at: new Date('2026-01-05T09:00:00') },
+    { id: 2, name: 'Globex', plan: 'free', created_at: new Date('2026-02-11T09:00:00') },
+    { id: 3, name: 'Initech', plan: 'enterprise', created_at: new Date('2026-03-20T09:00:00') },
+  ],
+  // Child resource — each user belongs to an account via account_id
+  users: [
+    { id: 1, account_id: 1, name: 'Ada Lovelace', email: 'ada@acme.test', role: 'admin', active: 1 },
+    { id: 2, account_id: 1, name: 'Alan Turing', email: 'alan@acme.test', role: 'member', active: 1 },
+    { id: 3, account_id: 1, name: 'Grace Hopper', email: 'grace@acme.test', role: 'member', active: 0 },
+    { id: 4, account_id: 2, name: 'Katherine Johnson', email: 'katherine@globex.test', role: 'admin', active: 1 },
+    { id: 5, account_id: 2, name: 'Dorothy Vaughan', email: 'dorothy@globex.test', role: 'member', active: 1 },
+    { id: 6, account_id: 3, name: 'Margaret Hamilton', email: 'margaret@initech.test', role: 'admin', active: 1 },
+  ],
 })
