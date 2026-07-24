@@ -11,46 +11,58 @@ const fieldsFor = (columns: string[]): Record<string, string> =>
 
 const asDbRow = (data: CmsRow): Record<string, DbValue> => data as Record<string, DbValue>
 
+/** MySQL identifier quoting, so a column named `order` or the like is safe */
+const escapeIdent = (name: string): string => `\`${name.replace(/`/g, '``')}\``
+
+/**
+ * Escapes a user's search term for use inside a LIKE pattern. Without this a
+ * `%` or `_` in what they typed would act as a wildcard, and a trailing `\`
+ * would escape our own delimiter. `\` is the default LIKE escape character.
+ */
+const escapeLike = (term: string): string => term.replace(/[\\%_]/g, (ch) => `\\${ch}`)
+
 /**
  * Translates the engine's search + filter state into atlas WHERE clauses and
  * bound values. Everything is built as raw, fully-parameterised clauses in a
  * known order, so the values array lines up with the `?` placeholders exactly.
- * Column names come from trusted resource config, never from user input.
+ * Column names come from trusted resource config, but are still quoted so a
+ * reserved word or an odd column name can't break the SQL.
  */
 export const buildListWhere = (q: ListQuery): { where: string[]; values: DbValue[] } => {
   const where: string[] = []
   const values: DbValue[] = []
 
   if (q.search) {
-    where.push(`(${q.search.columns.map((c) => `${c} LIKE ?`).join(' OR ')})`)
-    for (const _ of q.search.columns) values.push(`%${q.search.term}%`)
+    where.push(`(${q.search.columns.map((c) => `${escapeIdent(c)} LIKE ?`).join(' OR ')})`)
+    for (const _ of q.search.columns) values.push(`%${escapeLike(q.search.term)}%`)
   }
 
   for (const f of q.filters) {
+    const col = escapeIdent(f.column)
     if (f.type === 'dateRange') {
       if (f.from) {
-        where.push(`${f.column} >= ?`)
+        where.push(`${col} >= ?`)
         values.push(`${f.from} 00:00:00`)
       }
       if (f.to) {
-        where.push(`${f.column} <= ?`)
+        where.push(`${col} <= ?`)
         values.push(`${f.to} 23:59:59`)
       }
     } else if (f.type === 'present') {
-      where.push(`${f.column} IS NOT NULL`)
+      where.push(`${col} IS NOT NULL`)
     } else if (f.type === 'bool') {
-      where.push(`${f.column} = ?`)
+      where.push(`${col} = ?`)
       values.push(1)
     } else if (f.type === 'select') {
-      where.push(`${f.column} = ?`)
+      where.push(`${col} = ?`)
       values.push(f.value)
     } else if (f.type === 'nonempty') {
       // "unset" covers both NULL and empty string; "set" is a real value
       if (f.state === 'set') {
-        where.push(`(${f.column} IS NOT NULL AND ${f.column} <> ?)`)
+        where.push(`(${col} IS NOT NULL AND ${col} <> ?)`)
         values.push('')
       } else {
-        where.push(`(${f.column} IS NULL OR ${f.column} = ?)`)
+        where.push(`(${col} IS NULL OR ${col} = ?)`)
         values.push('')
       }
     }
@@ -67,9 +79,6 @@ const orderFor = (q: ListQuery): { column: string; direction: 'ASC' | 'DESC' }[]
   const terms = q.order?.length ? q.order : q.sort ? [q.sort] : [{ column: q.idColumn, dir: 'asc' as const }]
   return terms.map((t) => ({ column: t.column, direction: t.dir === 'desc' ? 'DESC' : 'ASC' }))
 }
-
-/** MySQL identifier quoting, for the one place we build SQL outside atlas */
-const escapeIdent = (name: string): string => `\`${name.replace(/`/g, '``')}\``
 
 /**
  * Turns MySQL constraint errors into friendly messages. Duplicate-key errors

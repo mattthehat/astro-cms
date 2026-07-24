@@ -135,16 +135,27 @@ describe('atlas-mysql buildListWhere', () => {
       ],
     })
     expect(where).toEqual([
-      '(name LIKE ? OR email LIKE ?)',
-      'created >= ?',
-      'created <= ?',
-      'deleted_at IS NOT NULL',
-      'active = ?',
-      'city = ?',
-      '(notes IS NOT NULL AND notes <> ?)',
-      '(bio IS NULL OR bio = ?)',
+      '(`name` LIKE ? OR `email` LIKE ?)',
+      '`created` >= ?',
+      '`created` <= ?',
+      '`deleted_at` IS NOT NULL',
+      '`active` = ?',
+      '`city` = ?',
+      '(`notes` IS NOT NULL AND `notes` <> ?)',
+      '(`bio` IS NULL OR `bio` = ?)',
     ])
     expect(values).toEqual(['%foo%', '%foo%', '2026-01-01 00:00:00', '2026-01-31 23:59:59', 1, 'London', '', ''])
+  })
+
+  it('quotes identifiers so a reserved word or odd column name is safe', () => {
+    const { where } = buildListWhere({ ...base, filters: [{ type: 'bool', column: 'order' }] })
+    expect(where).toEqual(['`order` = ?'])
+  })
+
+  it('escapes LIKE wildcards in the search term', () => {
+    const { values } = buildListWhere({ ...base, search: { columns: ['name'], term: '50%_off\\x' } })
+    // % _ and \ are escaped so they match literally rather than as wildcards
+    expect(values).toEqual(['%50\\%\\_off\\\\x%'])
   })
 
   it('is empty with no search or filters', () => {
