@@ -319,6 +319,90 @@ it back on for your admin routes.
 numbers; anything else — UUIDs, slugs — is passed through as a string and
 escaped into the action URLs.
 
+## Parent/child resources
+
+A resource can be scoped to a parent row through a foreign key — an account's
+users, a project's tasks. Declare the FK column with `scope`, and supply the
+parent's id at run time:
+
+```ts
+// src/resources/users.ts
+export const users = defineResource({
+  table: 'users',
+  idColumn: 'id',
+  basePath: '/users',
+  singular: 'user',
+  scope: {
+    column: 'account_id',
+    parent: {
+      table: 'accounts',
+      idColumn: 'id',
+      basePath: '/accounts',
+      labelColumn: 'name',   // shown in the breadcrumb
+      singular: 'account',
+    },
+  },
+  fields: {
+    name:  { label: 'Name', list: true, rules: { required: true } },
+    email: { label: 'Email', type: 'email', list: true, rules: { required: true } },
+  },
+});
+```
+
+```astro
+---
+// src/pages/users.astro — the page decides where the scope comes from
+const accountId = Astro.url.searchParams.get('account_id');
+if (!accountId) return Astro.redirect('/accounts');
+
+const result = await runCmsResource(users, {
+  request: Astro.request,
+  url: Astro.url,
+  cookies: Astro.cookies,
+  adapter,
+  scope: { account_id: accountId },
+});
+if ('redirect' in result) return Astro.redirect(result.redirect);
+if ('response' in result) return result.response;
+---
+<Cms config={users} state={result.state} url={Astro.url} />
+```
+
+Given a scope value, the engine:
+
+- filters the list to that parent (a forced filter the query string cannot widen),
+- stamps the FK onto every new row, so a child always lands under its parent,
+- **guards every view/edit/delete/bulk against a forged `?id=`** belonging to a
+  different parent — enforced server-side, so a hand-crafted request is refused,
+  not merely hidden,
+- hides the FK column from the create and edit forms,
+- keeps the scope on every generated link and post-mutation redirect.
+
+The scope value comes from the run context, so the page is free to read it from a
+query param (as above), a route param (`/accounts/[id]/users` → `Astro.params`),
+or the session. With no value supplied the resource is an ordinary, unscoped
+list — access control is yours to enforce in the page.
+
+### Linking parent to child
+
+Give the parent resource `children` to render a link on each of its rows:
+
+```ts
+export const accounts = defineResource({
+  // ...
+  children: [
+    { label: 'Users', icon: 'lucide:users', basePath: '/users', param: 'account_id' },
+  ],
+});
+```
+
+Each row then offers a "Users" action pointing at `/users?account_id=<id>`, and
+the scoped child renders a breadcrumb (Accounts › Acme Ltd › Users) by fetching
+the parent row to name it. `param` defaults to the parent's `idColumn`.
+
+No adapter work is needed: scoping reuses the equality filter every adapter
+already implements.
+
 ## Adapters
 
 The engine only ever talks to a `CmsAdapter`, so the core never emits SQL:

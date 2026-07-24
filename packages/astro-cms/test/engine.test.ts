@@ -55,11 +55,12 @@ const variant = (): ResourceConfig => resource() as unknown as ResourceConfig
 const run = (
   config: Resource | ResourceConfig,
   path: string,
-  { adapter, method = 'GET', body, cookies = fakeCookies() }: {
+  { adapter, method = 'GET', body, cookies = fakeCookies(), scope }: {
     adapter: CmsAdapter
     method?: string
     body?: Record<string, string>
     cookies?: AstroCookies
+    scope?: Record<string, CmsId>
   }
 ): Promise<CmsResult> => {
   const url = new URL(`http://localhost${path}`)
@@ -67,7 +68,7 @@ const run = (
     method,
     ...(body ? { body: new URLSearchParams(body) } : {}),
   })
-  return runCmsResource(config as ResourceConfig, { request, url, cookies, adapter })
+  return runCmsResource(config as ResourceConfig, { request, url, cookies, adapter, scope })
 }
 
 const listState = (result: CmsResult) => {
@@ -725,5 +726,151 @@ describe('pluralisation', () => {
     expect(pluralise('city')).toBe('cities')
     expect(pluralise('match')).toBe('matches')
     expect(resourcePlural({ singular: 'person', plural: 'people' } as ResourceConfig)).toBe('people')
+  })
+})
+
+// ── Scoped child resources ─────────────────────────────────────────────────────
+// account 1 owns users 1-2, account 2 owns user 3. The security contract is that,
+// scoped to account 1, nothing you do can read or write user 3.
+
+const scopedSeed = () => ({
+  accounts: [
+    { id: 1, name: 'Acme Ltd' },
+    { id: 2, name: 'Globex' },
+  ],
+  users: [
+    { id: 1, account_id: 1, name: 'Ada', email: 'ada@acme.test', role: 'admin' },
+    { id: 2, account_id: 1, name: 'Alan', email: 'alan@acme.test', role: 'member' },
+    { id: 3, account_id: 2, name: 'Kay', email: 'kay@globex.test', role: 'admin' },
+  ],
+})
+
+const usersResource = (): ResourceConfig =>
+  defineResource({
+    table: 'users',
+    idColumn: 'id',
+    basePath: '/users',
+    singular: 'user',
+    defaultSort: { column: 'id', dir: 'asc' },
+    scope: {
+      column: 'account_id',
+      parent: { table: 'accounts', idColumn: 'id', basePath: '/accounts', labelColumn: 'name', singular: 'account' },
+    },
+    fields: {
+      name: { label: 'Name', list: true, search: true, sort: true, rules: { required: true } },
+      email: { label: 'Email', type: 'email', list: true, rules: { required: true } },
+      role: { label: 'Role', type: 'select', options: [{ value: 'admin', label: 'Admin' }, { value: 'member', label: 'Member' }] },
+    },
+  }) as unknown as ResourceConfig
+
+// Acme's scope
+const scope1 = { account_id: 1 }
+
+describe('scope: list', () => {
+  it('shows only the parent’s rows', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    const state = listState(await run(usersResource(), '/users', { adapter, scope: scope1 }))
+    expect(state.listing.rows.map((r) => r.id)).toEqual([1, 2])
+    expect(state.listing.total).toBe(2)
+  })
+
+  it('cannot be widened by a forged filter param', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    // Even asking for account 2 explicitly stays pinned to the scope
+    const state = listState(await run(usersResource(), '/users?account_id=2', { adapter, scope: scope1 }))
+    expect(state.listing.rows.map((r) => r.id)).toEqual([1, 2])
+  })
+
+  it('behaves as an unscoped list when no scope value is supplied', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    const state = listState(await run(usersResource(), '/users', { adapter }))
+    expect(state.listing.rows.map((r) => r.id)).toEqual([1, 2, 3])
+    expect(state.scopeNav).toBeUndefined()
+    expect(state.scopeQuery).toBe('')
+  })
+
+  it('exposes scope context for links and the breadcrumb', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    const state = listState(await run(usersResource(), '/users', { adapter, scope: scope1 }))
+    expect(state.scopeQuery).toBe('account_id=1')
+    expect(state.scopeNav).toEqual({
+      parentLabel: 'Acme Ltd',
+      parentListHref: '/accounts',
+      parentListLabel: 'Accounts',
+      parentViewHref: '/accounts?action=view&id=1',
+    })
+    // Row action URLs keep the scope
+    const edit = state.actions.find((a) => a.label === 'Edit')!
+    expect('href' in edit && edit.href({ id: 2 })).toBe('/users?action=edit&id=2&account_id=1')
+  })
+})
+
+describe('scope: create stamps the FK', () => {
+  it('sets the scope column on a new row and ignores any submitted value', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    await run(usersResource(), '/users?action=new', {
+      adapter, method: 'POST', scope: scope1,
+      // account_id is not a form field; even if forged it must not win
+      body: { name: 'Bea', email: 'bea@acme.test', role: 'member', account_id: '2' },
+    })
+    const created = await adapter.findOne('users', 'id', 4, ['name', 'account_id'])
+    expect(created).toMatchObject({ name: 'Bea', account_id: 1 })
+  })
+
+  it('hides the scope column from the form', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    const result = await run(usersResource(), '/users?action=new', { adapter, scope: scope1 })
+    const state = (result as { state: CmsState }).state
+    if (state.mode !== 'form') throw new Error('expected form')
+    expect('account_id' in state.form.fields).toBe(false)
+  })
+})
+
+describe('scope: cross-parent guard', () => {
+  // Every one of these targets user 3, which belongs to account 2, while scoped
+  // to account 1. None may read or write it.
+  const foreign = 3
+
+  it('refuses to view another parent’s row', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    const result = await run(usersResource(), `/users?action=view&id=${foreign}`, { adapter, scope: scope1 })
+    expect(result).toEqual({ redirect: '/users?account_id=1' })
+  })
+
+  it('refuses to open the edit form for another parent’s row', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    const result = await run(usersResource(), `/users?action=edit&id=${foreign}`, { adapter, scope: scope1 })
+    expect(result).toEqual({ redirect: '/users?account_id=1' })
+  })
+
+  it('refuses to save an edit to another parent’s row', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    const result = await run(usersResource(), `/users?action=edit&id=${foreign}`, {
+      adapter, method: 'POST', scope: scope1,
+      body: { name: 'Hacked', email: 'kay@globex.test', role: 'admin' },
+    })
+    expect(result).toEqual({ redirect: '/users?account_id=1' })
+    // The row is untouched
+    expect((await adapter.findOne('users', 'id', foreign, ['name']))?.name).toBe('Kay')
+  })
+
+  it('refuses to delete another parent’s row', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    await run(usersResource(), `/users?action=delete&id=${foreign}`, { adapter, method: 'POST', scope: scope1 })
+    expect(await adapter.findOne('users', 'id', foreign, ['id'])).not.toBeNull()
+  })
+
+  it('drops another parent’s row from a bulk delete but still deletes its own', async () => {
+    const adapter = memoryAdapter(scopedSeed())
+    const url = new URL('http://localhost/users?action=bulk')
+    const form = new FormData()
+    form.append('bulk', 'delete')
+    form.append('ids', '1') // ours
+    form.append('ids', String(foreign)) // theirs — must survive
+    await runCmsResource(usersResource(), {
+      request: new Request(url, { method: 'POST', body: form }), url, cookies: fakeCookies(), adapter, scope: scope1,
+    })
+    expect(await adapter.findOne('users', 'id', 1, ['id'])).toBeNull()
+    expect(await adapter.findOne('users', 'id', foreign, ['id'])).not.toBeNull()
   })
 })

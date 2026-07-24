@@ -235,3 +235,111 @@ describe('export link', () => {
     expect(lines[1]).toContain('Alpha')
   })
 })
+
+// ── Scoped child resources, through the rendered UI ─────────────────────────────
+
+const scopedDb = () =>
+  memoryAdapter({
+    accounts: [{ id: 1, name: 'Acme Ltd' }, { id: 2, name: 'Globex' }],
+    users: [
+      { id: 1, account_id: 1, name: 'Ada', email: 'ada@acme.test' },
+      { id: 2, account_id: 1, name: 'Alan', email: 'alan@acme.test' },
+      { id: 3, account_id: 2, name: 'Kay', email: 'kay@globex.test' },
+    ],
+  })
+
+const parentResource = (): ResourceConfig =>
+  defineResource({
+    table: 'accounts',
+    idColumn: 'id',
+    basePath: '/accounts',
+    singular: 'account',
+    children: [{ label: 'Users', basePath: '/users', param: 'account_id' }],
+    fields: { name: { label: 'Name', list: true } },
+  }) as unknown as ResourceConfig
+
+const childResource = (): ResourceConfig =>
+  defineResource({
+    table: 'users',
+    idColumn: 'id',
+    basePath: '/users',
+    singular: 'user',
+    defaultSort: { column: 'id', dir: 'asc' },
+    scope: {
+      column: 'account_id',
+      parent: { table: 'accounts', idColumn: 'id', basePath: '/accounts', labelColumn: 'name', singular: 'account' },
+    },
+    fields: {
+      name: { label: 'Name', list: true, rules: { required: true } },
+      email: { label: 'Email', type: 'email', list: true, rules: { required: true } },
+    },
+  }) as unknown as ResourceConfig
+
+describe('parent → child navigation', () => {
+  it('renders a Manage-users link per parent row that carries its id', async () => {
+    const db = scopedDb()
+    const config = parentResource()
+    const { document } = await load(config, '/accounts', db)
+
+    const links = [...document.querySelectorAll('a.ac-table__action')]
+      .map((a) => a.getAttribute('href'))
+      .filter((h) => h?.startsWith('/users'))
+    expect(links).toEqual(['/users?account_id=1', '/users?account_id=2'])
+  })
+
+  it('following one lands on the scoped child list', async () => {
+    const db = scopedDb()
+    const parent = parentResource()
+    const { document } = await load(parent, '/accounts', db)
+    const href = [...document.querySelectorAll('a.ac-table__action')]
+      .map((a) => a.getAttribute('href')!)
+      .find((h) => h.startsWith('/users'))!
+    // The consumer page reads ?account_id and passes it as scope; mirror that
+    const accountId = new URL(href, 'http://localhost').searchParams.get('account_id')!
+    const state = listState(await visit(childResource(), href, db, { account_id: accountId }))
+    expect(state.listing.rows.map((r) => r.name)).toEqual(['Ada', 'Alan'])
+  })
+})
+
+describe('scoped child breadcrumb', () => {
+  it('names the parent and links back through it', async () => {
+    const db = scopedDb()
+    const { document } = await load(childResource(), '/users?account_id=1', db, { account_id: 1 })
+
+    const crumbs = [...document.querySelectorAll('.ac-breadcrumb__link')].map((a) => ({
+      text: a.textContent?.trim(),
+      href: a.getAttribute('href'),
+    }))
+    expect(crumbs).toEqual([
+      { text: 'Accounts', href: '/accounts' },
+      { text: 'Acme Ltd', href: '/accounts?action=view&id=1' },
+      { text: 'Users', href: '/users?account_id=1' },
+    ])
+  })
+
+  it('is absent on an unscoped resource', async () => {
+    const db = adapter()
+    const { document } = await load(resource(), '/admin/things', db)
+    expect(document.querySelector('.ac-breadcrumb')).toBeNull()
+  })
+})
+
+describe('scoped child controls keep the scope', () => {
+  it('the New CTA, create form and generated links all carry account_id', async () => {
+    const db = scopedDb()
+    const { document } = await load(childResource(), '/users?account_id=1', db, { account_id: 1 })
+
+    const cta = document.querySelector('a.ac-page__cta')!.getAttribute('href')
+    expect(cta).toBe('/users?action=new&account_id=1')
+
+    const editHref = [...document.querySelectorAll('a.ac-table__action')]
+      .map((a) => a.getAttribute('href')!)
+      .find((h) => h.includes('action=edit'))!
+    expect(editHref).toContain('account_id=1')
+
+    // The search form forwards the scope as a hidden input, not just in the URL
+    const search = document.querySelector('form.ac-toolbar')!
+    const hidden = [...search.querySelectorAll('input[type="hidden"][name="account_id"]')]
+    expect(hidden.map((i) => i.getAttribute('value'))).toEqual(['1'])
+  })
+})

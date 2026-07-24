@@ -23,15 +23,17 @@ export const fakeCookies = () => {
 
 const ORIGIN = 'http://localhost'
 
+type Scope = Record<string, string | number>
+
 /** Runs the engine for a URL, exactly as a consumer page would */
-export const visit = (config: ResourceConfig, path: string, adapter: CmsAdapter): Promise<CmsResult> => {
+export const visit = (config: ResourceConfig, path: string, adapter: CmsAdapter, scope?: Scope): Promise<CmsResult> => {
   const url = new URL(path, ORIGIN)
-  return runCmsResource(config, { request: new Request(url), url, cookies: fakeCookies(), adapter })
+  return runCmsResource(config, { request: new Request(url), url, cookies: fakeCookies(), adapter, scope })
 }
 
 /** Renders <Cms> for a path and returns the resulting document */
-export const load = async (config: ResourceConfig, path: string, adapter: CmsAdapter) => {
-  const result = await visit(config, path, adapter)
+export const load = async (config: ResourceConfig, path: string, adapter: CmsAdapter, scope?: Scope) => {
+  const result = await visit(config, path, adapter, scope)
   if (!('state' in result)) throw new Error(`expected a page to render at ${path}`)
 
   const url = new URL(path, ORIGIN)

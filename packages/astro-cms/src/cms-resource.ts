@@ -362,21 +362,6 @@ export const pluralise = (s: string): string => {
 
 export const resourcePlural = (config: ResourceConfig): string => config.plural ?? pluralise(config.singular)
 
-/**
- * The list URL to return to after a row mutation, keeping the search, sort,
- * paging and filter state the user was looking at. Only `action`/`id` are
- * dropped, so filter params (whose keys come from the resource config) survive.
- */
-const listPath = (basePath: string, params: URLSearchParams): string => {
-  const keep = new URLSearchParams(params)
-  // Drop the per-row params; the scope and list state (page/sort/filters) stay
-  keep.delete('action')
-  keep.delete('id')
-  keep.delete('_v')
-  const query = keep.toString()
-  return query ? `${basePath}?${query}` : basePath
-}
-
 /** Ids reach the URL escaped, so slug/UUID keys survive the round trip */
 const idParam = (row: CmsRow, idColumn: string) => encodeURIComponent(String(row[idColumn]))
 
@@ -449,8 +434,21 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
   /** The scope as a query string, appended to self-links so navigation keeps it */
   const scopeQuery = scoped ? `${scopeColumn}=${encodeURIComponent(String(scopeValue))}` : ''
   const scopeSuffix = scopeQuery ? `&${scopeQuery}` : ''
-  /** A list path that keeps both the current params and the scope */
-  const scopedList = () => listPath(basePath, params)
+  /**
+   * The list URL to return to after a mutation: the current list state, with
+   * the scope value from the run context pinned on. Pinning (rather than relying
+   * on the URL to carry it) keeps the redirect correct however the consumer
+   * supplied the scope — query param, route param or session.
+   */
+  const scopedList = () => {
+    const keep = new URLSearchParams(params)
+    keep.delete('action')
+    keep.delete('id')
+    keep.delete('_v')
+    if (scoped) keep.set(scopeColumn!, String(scopeValue))
+    const query = keep.toString()
+    return query ? `${basePath}?${query}` : basePath
+  }
 
   // The soft-delete, concurrency and scope columns are read back, so they must be selected
   const select = [...new Set([
@@ -596,7 +594,7 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
       cms.flash([{ variant: 'success', message: `${ids.length} ${(ids.length === 1 ? singular : config.plural ?? pluralise(singular)).toLowerCase()} deleted.` }])
     }
 
-    return { redirect: listPath(basePath, params) }
+    return { redirect: scopedList() }
   }
 
   if (isFormView) {
