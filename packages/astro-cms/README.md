@@ -31,7 +31,7 @@ pnpm add @mattthehat/astro-cms @mattthehat/astro-forms
 # or: npm install @mattthehat/astro-cms @mattthehat/astro-forms
 ```
 
-Astro `^6.4.5` and `@mattthehat/astro-forms ^0.1.0` are peer dependencies. The CMS
+Astro `^6.4.5 || ^7.0.0` and `@mattthehat/astro-forms ^0.2.0` are peer dependencies. The CMS
 handles POSTs, so its pages must be server-rendered (`output: 'server'`, or
 `prerender = false` on the page). `atlas-mysql` is an optional peer dependency —
 install it only if you use the atlas adapter.

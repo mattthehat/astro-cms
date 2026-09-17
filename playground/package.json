@@ -7,9 +7,9 @@
     "build": "astro build"
   },
   "dependencies": {
-    "@astrojs/node": "^10.1.4",
+    "@astrojs/node": "^11.1.6",
     "@mattthehat/astro-cms": "workspace:*",
     "@mattthehat/astro-forms": "^0.2.1",
-    "astro": "^6.4.5"
+    "astro": "^7.3.3"
   }
 }

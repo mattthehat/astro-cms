@@ -542,12 +542,23 @@ $cell-variants: (
 
     &__grip {
         display: inline-flex;
+        // Never squeezed by the move buttons beside it in a narrow table
+        flex: none;
         padding: 0.25rem 0.125rem;
         color: $text-muted;
         cursor: grab;
         // Stop touch devices scrolling instead of dragging
         touch-action: none;
         user-select: none;
+
+        // Host pages commonly reset `svg { max-width: 100% }`. The grip sizes
+        // itself from this icon, so that percentage resolved against the icon's
+        // own width and it collapsed to nothing: an invisible handle. Every
+        // other icon here sits in a box with a size of its own, so only this
+        // one was affected.
+        svg {
+            max-width: none;
+        }
 
         &:hover {
             color: $text;
