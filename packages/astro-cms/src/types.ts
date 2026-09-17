@@ -1,4 +1,4 @@
-import type { FieldConfig, FieldErrors } from '@mattthehat/astro-forms/server'
+import type { FieldConfig, FieldErrors, FieldOption } from '@mattthehat/astro-forms/server'
 import type { CellVariant, Decorator } from './components/types'
 
 // ── Field configuration (extends astro-forms) ────────────────────────────────
@@ -47,6 +47,46 @@ export type CmsField = FieldConfig & {
   hidden?: boolean
   /** Exclude from the CSV export even when listed */
   export?: boolean
+  /**
+   * Make this a foreign key to another table. The form offers the related rows
+   * as a select, the submitted id is checked against them, and the list and
+   * view show the related row's label instead of the raw id.
+   */
+  relation?: RelationConfig
+  /**
+   * Load this field's choices at request time instead of listing them in
+   * `options` — from a table, an API, or depending on the user. Called at most
+   * once per request. The choices fill the form control, bound what may be
+   * submitted, label stored values in the list and view, and can feed a select
+   * filter (`field`).
+   */
+  loadOptions?: (context: OptionsContext) => FieldOption[] | Promise<FieldOption[]>
+}
+
+/** What a `loadOptions` loader receives */
+export type OptionsContext = {
+  adapter: CmsAdapter
+  /** The signed-in user from the run context, if any */
+  user: { id: CmsId; [key: string]: unknown } | null
+  request: Request
+  url: URL
+}
+
+/** Where a relation field's choices and labels come from */
+export type RelationConfig = {
+  table: string
+  /** The related table's key column; defaults to 'id' */
+  idColumn?: string
+  /** The column that names a related row, e.g. 'name' */
+  labelColumn: string
+  /** The related resource's route; labels then link to its view screen */
+  basePath?: string
+  /** Narrow the choices, e.g. `[{ type: 'bool', column: 'active' }]` */
+  filters?: FilterState[]
+  /** Order of the choices; defaults to the label, ascending */
+  sort?: SortSpec
+  /** Most choices loaded into the select; defaults to 500 */
+  limit?: number
 }
 
 export type CmsFieldMap = Record<string, CmsField>
@@ -93,6 +133,9 @@ export type ListQuery = {
   offset: number
 }
 
+/** One row's new value for the ordering column */
+export type PositionUpdate = { id: CmsId; value: number }
+
 /** A persistence error mapped to field-level errors and/or a form-level message */
 export type MappedError = {
   errors?: FieldErrors
@@ -106,6 +149,11 @@ export type MappedError = {
 export interface CmsAdapter {
   findMany(q: ListQuery): Promise<{ rows: CmsRow[]; total: number }>
   findOne(table: string, idColumn: string, id: CmsId, columns: string[]): Promise<CmsRow | null>
+  /**
+   * Optional batch lookup of rows by id, used to label relation fields. Without
+   * it the engine falls back to `findOne` per distinct id on the page.
+   */
+  findByIds?(table: string, idColumn: string, ids: CmsId[], columns: string[]): Promise<CmsRow[]>
   /** Returns the new row's id */
   create(table: string, data: CmsRow): Promise<CmsId>
   update(table: string, idColumn: string, id: CmsId, data: CmsRow): Promise<void>
@@ -116,6 +164,32 @@ export interface CmsAdapter {
    * issues one query each.
    */
   removeMany?(table: string, idColumn: string, ids: CmsId[]): Promise<void>
+  /**
+   * Optional batch position write for manual reordering. Implement it to apply
+   * every change together (ideally in one transaction); without it the engine
+   * falls back to `update` per row.
+   */
+  reorder?(table: string, idColumn: string, column: string, updates: PositionUpdate[]): Promise<void>
   /** Turn a thrown persistence error into friendly field/form errors */
   mapError(err: unknown, fields: CmsFieldMap): MappedError
+}
+
+// ── Upload storage ────────────────────────────────────────────────────────────
+
+/**
+ * Where uploaded files go. The engine hands each validated upload to `save` and
+ * stores the string it returns in the field's column — a key, a path or a URL,
+ * whatever `url` can turn back into a link.
+ */
+export interface CmsStorage {
+  /** Persist a file and return the value to store for it */
+  save(file: File, context: { table: string; field: string }): Promise<string>
+  /** A browser-reachable URL for a stored value, used for thumbnails and links */
+  url(stored: string): string
+  /**
+   * Optional. Delete a stored file once nothing references it: when it is
+   * replaced or removed on edit, or its row is permanently deleted. Without it
+   * old files are left in place.
+   */
+  remove?(stored: string): Promise<void>
 }

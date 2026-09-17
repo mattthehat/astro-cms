@@ -97,11 +97,17 @@ export const serialise = (document: Document, form: Element, submitter?: El): UR
 export const submit = async (
   document: Document,
   form: Element,
-  { adapter, config, submitter }: { adapter: CmsAdapter; config: ResourceConfig; submitter?: El }
+  { adapter, config, submitter, from = '/' }: {
+    adapter: CmsAdapter
+    config: ResourceConfig
+    submitter?: El
+    /** The page the form is on — where a form without an `action` submits, as in a browser */
+    from?: string
+  }
 ): Promise<CmsResult> => {
   const method = (form.getAttribute('method') ?? 'get').toUpperCase()
   const params = serialise(document, form, submitter)
-  const url = new URL(form.getAttribute('action') ?? '/', ORIGIN)
+  const url = new URL(form.getAttribute('action') ?? from, ORIGIN)
 
   if (method === 'GET') {
     url.search = params.toString()

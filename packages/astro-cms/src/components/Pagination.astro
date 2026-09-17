@@ -1,14 +1,16 @@
 ---
 import Icon from './icons/Icon.astro';
+import { defaultMessages, type CmsMessages } from '../messages';
 
 type Props = {
   page: number;
   totalPages: number;
   /** Current URL — page links preserve all other query params */
   url: URL;
+  messages?: CmsMessages;
 };
 
-const { page, totalPages, url } = Astro.props;
+const { page, totalPages, url, messages: m = defaultMessages } = Astro.props;
 
 const pageUrl = (p: number): string => {
   const next = new URL(url);
@@ -30,11 +32,11 @@ for (let p = 1; p <= totalPages; p++) {
 ---
 
 {totalPages > 1 && (
-  <nav class="ac-pagination" aria-label="Pagination">
+  <nav class="ac-pagination" aria-label={m.pagination}>
     {page > 1 ? (
-      <a class="ac-pagination__link" href={pageUrl(page - 1)} rel="prev"><Icon name="chevron-left" size={16} aria-hidden="true" /> Prev</a>
+      <a class="ac-pagination__link" href={pageUrl(page - 1)} rel="prev"><Icon name="chevron-left" size={16} aria-hidden="true" /> {m.previous}</a>
     ) : (
-      <span class="ac-pagination__link ac-pagination__link--disabled" aria-hidden="true"><Icon name="chevron-left" size={16} /> Prev</span>
+      <span class="ac-pagination__link ac-pagination__link--disabled" aria-hidden="true"><Icon name="chevron-left" size={16} /> {m.previous}</span>
     )}
     {pages.map(p =>
       p === '…' ? (
@@ -46,9 +48,9 @@ for (let p = 1; p <= totalPages; p++) {
       )
     )}
     {page < totalPages ? (
-      <a class="ac-pagination__link" href={pageUrl(page + 1)} rel="next">Next <Icon name="chevron-right" size={16} aria-hidden="true" /></a>
+      <a class="ac-pagination__link" href={pageUrl(page + 1)} rel="next">{m.next} <Icon name="chevron-right" size={16} aria-hidden="true" /></a>
     ) : (
-      <span class="ac-pagination__link ac-pagination__link--disabled" aria-hidden="true">Next <Icon name="chevron-right" size={16} /></span>
+      <span class="ac-pagination__link ac-pagination__link--disabled" aria-hidden="true">{m.next} <Icon name="chevron-right" size={16} /></span>
     )}
   </nav>
 )}

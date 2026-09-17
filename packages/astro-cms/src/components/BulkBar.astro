@@ -1,6 +1,7 @@
 ---
 import Icon from './icons/Icon.astro';
 import type { BulkAction } from '../cms-resource';
+import { defaultMessages, type CmsMessages } from '../messages';
 
 type Props = {
   actions: BulkAction[];
@@ -8,9 +9,10 @@ type Props = {
   url: URL;
   /** Id the table's checkboxes point at with their `form` attribute */
   formId?: string;
+  messages?: CmsMessages;
 };
 
-const { actions, basePath, url, formId = 'ac-bulk' } = Astro.props;
+const { actions, basePath, url, formId = 'ac-bulk', messages: m = defaultMessages } = Astro.props;
 
 // Keep the list state (page, sort, filters, trash) so the redirect comes back here
 const params = new URLSearchParams(url.searchParams);
@@ -19,7 +21,7 @@ params.set('action', 'bulk');
 ---
 
 <form id={formId} class="ac-bulk" method="post" action={`${basePath}?${params.toString()}`} hidden data-ac-bulk>
-  <p class="ac-bulk__count"><strong data-ac-bulk-count>0</strong> selected</p>
+  <p class="ac-bulk__count"><strong data-ac-bulk-count>0</strong> {m.selected}</p>
   <div class="ac-bulk__actions">
     {actions.map(action => (
       <button
@@ -34,7 +36,7 @@ params.set('action', 'bulk');
       </button>
     ))}
   </div>
-  <button type="button" class="ac-bulk__clear" data-ac-bulk-clear>Clear selection</button>
+  <button type="button" class="ac-bulk__clear" data-ac-bulk-clear>{m.clearSelection}</button>
 </form>
 
 <script is:inline>

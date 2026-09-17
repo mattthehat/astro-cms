@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { defineResource } from '../src/cms-resource'
+import { defineResource, runCmsResource } from '../src/cms-resource'
 import type { ResourceConfig } from '../src/cms-resource'
 import { memoryAdapter } from '../src/adapters/memory'
-import { follow, listState, load, submit, tick, visit } from './browser'
+import { fakeCookies, follow, listState, load, submit, tick, visit } from './browser'
 
 // These drive the rendered UI rather than hand-written URLs: every request here
 // comes from a form or link the components actually emitted. A component that
@@ -341,5 +341,86 @@ describe('scoped child controls keep the scope', () => {
     const search = document.querySelector('form.ac-toolbar')!
     const hidden = [...search.querySelectorAll('input[type="hidden"][name="account_id"]')]
     expect(hidden.map((i) => i.getAttribute('value'))).toEqual(['1'])
+  })
+})
+
+describe('manual ordering', () => {
+  const orderedDb = () =>
+    memoryAdapter({
+      things: seed().map((row) => ({ ...row, position: [40, 10, 30, 20][row.id - 1] })),
+    })
+  // Manual order is Bravo(2), Delta(4), Charlie(3) | Alpha(1)
+  const orderedResource = (): ResourceConfig =>
+    ({ ...resource(), defaultSort: undefined, reorder: { column: 'position' } }) as ResourceConfig
+
+  const idsInOrder = async (config: ResourceConfig, db: ReturnType<typeof orderedDb>) =>
+    listState(await visit(config, '/admin/things?perPage=10', db)).listing.rows.map((r) => r.id)
+
+  it('renders no handles or move buttons unless the resource sets reorder', async () => {
+    const { document } = await load(resource(), '/admin/things', adapter())
+    expect(document.querySelector('[data-ac-grip]')).toBeNull()
+    expect(document.querySelector('form.ac-table__move')).toBeNull()
+    expect(document.querySelector('tbody[data-ac-reorder]')).toBeNull()
+  })
+
+  it('renders a handle and move buttons per row, disabling only the list’s true ends', async () => {
+    const db = orderedDb()
+    const page1 = await load(orderedResource(), '/admin/things', db)
+    expect(page1.document.querySelectorAll('[data-ac-grip]').length).toBe(3)
+    const ups = [...page1.document.querySelectorAll('[data-ac-move="up"]')]
+    const downs = [...page1.document.querySelectorAll('[data-ac-move="down"]')]
+    expect(ups.map((b) => b.hasAttribute('disabled'))).toEqual([true, false, false])
+    // More rows follow on page 2, so the last row here can still move down
+    expect(downs.map((b) => b.hasAttribute('disabled'))).toEqual([false, false, false])
+
+    const page2 = await load(orderedResource(), '/admin/things?page=2', db)
+    expect(page2.document.querySelector('[data-ac-move="up"]')!.hasAttribute('disabled')).toBe(false)
+    expect(page2.document.querySelector('[data-ac-move="down"]')!.hasAttribute('disabled')).toBe(true)
+  })
+
+  it('a rendered move button moves its row, across the page boundary', async () => {
+    const db = orderedDb()
+    const config = orderedResource()
+    const { document } = await load(config, '/admin/things', db)
+
+    // Charlie is last on page 1; moving it down swaps it with Alpha on page 2
+    const form = [...document.querySelectorAll('form.ac-table__move')].at(-1)!
+    const result = await submit(document, form, { adapter: db, config, submitter: form.querySelector('[data-ac-move="down"]')! })
+
+    expect(result).toEqual({ redirect: '/admin/things?page=2' })
+    expect(await idsInOrder(config, db)).toEqual([2, 4, 1, 3])
+  })
+
+  it('the drag target accepts the rendered row ids in a new order', async () => {
+    const db = orderedDb()
+    const config = orderedResource()
+    const { document } = await load(config, '/admin/things', db)
+
+    const target = document.querySelector('tbody[data-ac-reorder]')!.getAttribute('data-ac-reorder')!
+    const ids = [...document.querySelectorAll('tr[data-ac-id]')].map((tr) => tr.getAttribute('data-ac-id')!)
+    expect(ids).toEqual(['2', '4', '3'])
+
+    // What the drag script sends after the user drops Charlie at the top
+    const url = new URL(target, 'http://localhost')
+    const body = new URLSearchParams()
+    for (const id of ['3', '2', '4']) body.append('ids', id)
+    const result = await runCmsResource(config, {
+      request: new Request(url, { method: 'POST', body, headers: { accept: 'application/json' } }),
+      url, cookies: fakeCookies(), adapter: db,
+    })
+
+    expect(await (result as { response: Response }).response.json()).toMatchObject({ ok: true })
+    expect(await idsInOrder(config, db)).toEqual([3, 2, 4, 1])
+  })
+
+  it('when sorted by another column, offers a link back to manual order instead', async () => {
+    const db = orderedDb()
+    const config = orderedResource()
+    const { document } = await load(config, '/admin/things?sort=name:asc', db)
+    expect(document.querySelector('[data-ac-grip]')).toBeNull()
+
+    const link = document.querySelector('a.ac-page__meta-link')!
+    const { document: after } = await load(config, link.getAttribute('href')!, db)
+    expect(after.querySelectorAll('[data-ac-grip]').length).toBe(3)
   })
 })

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AstroCookies } from 'astro'
 import { defineResource, runCmsResource, pluralise, resourcePlural } from '../src/cms-resource'
 import type { CmsResult, CmsState, ResourceConfig } from '../src/cms-resource'
@@ -242,6 +242,18 @@ describe('computed columns', () => {
     const state = (result as { state: CmsState }).state
     if (state.mode !== 'view') throw new Error('expected view state')
     expect(state.items.find((i) => i.key === 'summary')?.value).toBe('Alpha (London)')
+  })
+
+  it('stays off the forms and out of the saved row', async () => {
+    const adapter = memoryAdapter({ things: seed() })
+    const form = (await run(computed(), '/admin/things?action=new', { adapter }) as { state: CmsState }).state
+    if (form.mode !== 'form') throw new Error('expected form state')
+    expect('summary' in form.form.fields).toBe(false)
+
+    await run(computed(), '/admin/things?action=edit&id=1', {
+      adapter, method: 'POST', body: { name: 'Alpha', city: 'London', likes: '5', summary: 'forged' },
+    })
+    expect(await adapter.findOne('things', 'id', 1, ['summary'])).toEqual({ summary: undefined })
   })
 })
 
@@ -872,5 +884,233 @@ describe('scope: cross-parent guard', () => {
     })
     expect(await adapter.findOne('users', 'id', 1, ['id'])).toBeNull()
     expect(await adapter.findOne('users', 'id', foreign, ['id'])).not.toBeNull()
+  })
+})
+
+// ── Manual ordering ────────────────────────────────────────────────────────────
+// Positions deliberately don't follow the ids, so a test can't pass by accident
+// of the id order.
+
+const orderedSeed = () => [
+  { id: 1, title: 'One', group: 'a', position: 30 },
+  { id: 2, title: 'Two', group: 'b', position: 10 },
+  { id: 3, title: 'Three', group: 'a', position: 20 },
+  { id: 4, title: 'Four', group: 'b', position: 40 },
+  { id: 5, title: 'Five', group: 'a', position: 50 },
+]
+
+const ordered = (overrides: Partial<ResourceConfig> = {}): ResourceConfig =>
+  ({
+    ...defineResource({
+      table: 'items',
+      idColumn: 'id',
+      basePath: '/items',
+      singular: 'item',
+      perPage: 2,
+      reorder: { column: 'position' },
+      fields: {
+        title: { label: 'Title', list: true, search: true, sort: true, rules: { required: true } },
+        group: { label: 'Group', list: true },
+      },
+      filters: [{ type: 'select', key: 'group', label: 'Group', column: 'group', options: [{ value: 'a', label: 'A' }] }],
+    }),
+    ...overrides,
+  }) as unknown as ResourceConfig
+
+/** Ids in position order, straight from the adapter */
+const positionOrder = async (adapter: CmsAdapter, table = 'items') => {
+  const { rows } = await adapter.findMany({
+    table, idColumn: 'id', columns: ['id'], filters: [],
+    order: [{ column: 'position', dir: 'asc' }], limit: 100, offset: 0,
+  })
+  return rows.map((r) => r.id)
+}
+
+/** POSTs a drag: the given ids, in their new order */
+const drag = (config: ResourceConfig, path: string, ids: CmsId[], adapter: CmsAdapter, { json = false, scope }: { json?: boolean; scope?: Record<string, CmsId> } = {}) => {
+  const url = new URL(`http://localhost${path}`)
+  const body = new URLSearchParams()
+  for (const each of ids) body.append('ids', String(each))
+  const request = new Request(url, { method: 'POST', body, headers: json ? { accept: 'application/json' } : {} })
+  return runCmsResource(config, { request, url, cookies: fakeCookies(), adapter, scope })
+}
+
+const move = (config: ResourceConfig, path: string, dir: 'up' | 'down', adapter: CmsAdapter, scope?: Record<string, CmsId>) =>
+  run(config, path, { adapter, method: 'POST', body: { dir }, scope })
+
+describe('reorder: disabled unless configured', () => {
+  it('offers nothing and ignores reorder and move POSTs', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    const config = ordered({ reorder: undefined })
+
+    expect(listState(await run(config, '/items', { adapter })).reorder).toBeUndefined()
+
+    await drag(config, '/items?action=reorder', [3, 2], adapter)
+    await move(config, '/items?action=move&id=3', 'up', adapter)
+    const { rows } = await adapter.findMany({ table: 'items', idColumn: 'id', columns: ['id', 'position'], filters: [], limit: 10, offset: 0 })
+    expect(rows).toEqual(orderedSeed().map(({ id, position }) => ({ id, position })))
+  })
+})
+
+describe('reorder: list', () => {
+  it('opens in manual order with the controls active', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    const state = listState(await run(ordered(), '/items', { adapter }))
+    expect(state.order[0]).toEqual({ column: 'position', dir: 'asc' })
+    expect(state.listing.rows.map((r) => r.id)).toEqual([2, 3])
+    expect(state.reorder).toMatchObject({
+      available: true,
+      active: true,
+      action: '/items?action=reorder',
+      moveAction: '/items?action=move',
+    })
+  })
+
+  it('is inactive, with a way back, when sorted by another column', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    const state = listState(await run(ordered(), '/items?sort=title:asc&page=2', { adapter }))
+    expect(state.reorder?.active).toBe(false)
+    expect(state.reorder?.available).toBe(true)
+    expect(state.reorder?.manualHref).toBe('/items?sort=position%3Aasc')
+  })
+
+  it('is unavailable without edit permission or in the trash', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    const readOnly = listState(await run(ordered({ canEdit: () => false }), '/items', { adapter }))
+    expect(readOnly.reorder).toMatchObject({ available: false, active: false })
+
+    const trash = listState(await run(ordered({ softDelete: { column: 'deleted_at' } }), '/items?trash=1', { adapter }))
+    expect(trash.reorder).toMatchObject({ available: false, active: false })
+  })
+
+  it('respects an explicit defaultSort', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    const state = listState(await run(ordered({ defaultSort: { column: 'title', dir: 'asc' } }), '/items', { adapter }))
+    expect(state.reorder?.active).toBe(false)
+  })
+})
+
+describe('reorder: drag', () => {
+  it('reshuffles the submitted rows among the positions they held', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    // Page 2 is [1, 4] (positions 30, 40); swap them
+    const result = await drag(ordered(), '/items?action=reorder&page=2', [4, 1], adapter)
+    expect(result).toEqual({ redirect: '/items?page=2' })
+    expect(await positionOrder(adapter)).toEqual([2, 3, 4, 1, 5])
+    // Positions outside the page are untouched
+    expect(await adapter.findOne('items', 'id', 5, ['position'])).toEqual({ position: 50 })
+  })
+
+  it('answers JSON for the drag script and reports what changed', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    const afterReorder = vi.fn()
+    const result = await drag(ordered({ hooks: { afterReorder } }), '/items?action=reorder', [3, 2], adapter, { json: true })
+    const response = (result as { response: Response }).response
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true, changed: [3, 2] })
+    expect(afterReorder).toHaveBeenCalledWith([3, 2], expect.anything())
+  })
+
+  it('renumbers missing and shared positions before applying the change', async () => {
+    const adapter = memoryAdapter({
+      items: [
+        { id: 1, title: 'One', position: null },
+        { id: 2, title: 'Two', position: 5 },
+        { id: 3, title: 'Three', position: 5 },
+        { id: 4, title: 'Four', position: 1 },
+      ],
+    })
+    await drag(ordered(), '/items?action=reorder', [2, 4], adapter)
+    const { rows } = await adapter.findMany({ table: 'items', idColumn: 'id', columns: ['id', 'position'], filters: [], order: [{ column: 'position', dir: 'asc' }], limit: 10, offset: 0 })
+    // Renumbered to 4→1, 2→2, 3→3, 1→4 (missing last), then 2 and 4 swapped
+    expect(rows).toEqual([
+      { id: 2, position: 1 },
+      { id: 4, position: 2 },
+      { id: 3, position: 3 },
+      { id: 1, position: 4 },
+    ])
+  })
+
+  it('is refused without edit permission', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    const result = await drag(ordered({ canEdit: () => false }), '/items?action=reorder', [3, 2], adapter, { json: true })
+    expect((result as { response: Response }).response.status).toBe(403)
+    expect(await positionOrder(adapter)).toEqual([2, 3, 1, 4, 5])
+  })
+})
+
+describe('reorder: move buttons', () => {
+  it('swaps with the neighbour and follows the row onto its new page', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    // Order is 2, 3 | 1, 4 | 5 — moving 1 up takes it to page 1
+    const result = await move(ordered(), '/items?action=move&id=1&page=2', 'up', adapter)
+    expect(result).toEqual({ redirect: '/items' })
+    expect(await positionOrder(adapter)).toEqual([2, 1, 3, 4, 5])
+
+    const down = await move(ordered(), '/items?action=move&id=1', 'down', adapter)
+    expect(down).toEqual({ redirect: '/items?page=2' })
+    expect(await positionOrder(adapter)).toEqual([2, 3, 1, 4, 5])
+  })
+
+  it('does nothing at either end of the list', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    await move(ordered(), '/items?action=move&id=2', 'up', adapter)
+    await move(ordered(), '/items?action=move&id=5&page=3', 'down', adapter)
+    expect(await positionOrder(adapter)).toEqual([2, 3, 1, 4, 5])
+  })
+
+  it('moves past rows hidden by the active filter', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    // Group a in order is 3, 1, 5; moving 5 up swaps it with 1 and skips 4
+    await move(ordered(), '/items?action=move&id=5&group=a', 'up', adapter)
+    expect(await positionOrder(adapter)).toEqual([2, 3, 5, 4, 1])
+  })
+
+  it('is refused without edit permission', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    const result = await move(ordered({ canEdit: () => false }), '/items?action=move&id=3', 'up', adapter)
+    expect(result).toEqual({ redirect: '/items' })
+    expect(await positionOrder(adapter)).toEqual([2, 3, 1, 4, 5])
+  })
+})
+
+describe('reorder: create', () => {
+  it('appends a new row to the end of the manual order', async () => {
+    const adapter = memoryAdapter({ items: orderedSeed() })
+    await run(ordered(), '/items?action=new', { adapter, method: 'POST', body: { title: 'Six', group: 'a' } })
+    expect(await adapter.findOne('items', 'id', 6, ['position'])).toEqual({ position: 51 })
+  })
+
+  it('starts at 1 in an empty table', async () => {
+    const adapter = memoryAdapter({ items: [] })
+    await run(ordered(), '/items?action=new', { adapter, method: 'POST', body: { title: 'First', group: 'a' } })
+    expect(await adapter.findOne('items', 'id', 1, ['position'])).toEqual({ position: 1 })
+  })
+})
+
+describe('reorder: scoped', () => {
+  const scopedOrdered = () =>
+    ({ ...usersResource(), reorder: { column: 'position' }, defaultSort: undefined }) as ResourceConfig
+  const seedWithPositions = () => {
+    const s = scopedSeed()
+    return { ...s, users: s.users.map((u, i) => ({ ...u, position: [2, 1, 1][i] })) }
+  }
+
+  it('orders within the parent, ignores a foreign id and appends per parent', async () => {
+    const adapter = memoryAdapter(seedWithPositions())
+    // User 3 belongs to account 2 and must not move
+    await drag(scopedOrdered(), '/users?action=reorder', [1, 3, 2], adapter, { scope: scope1 })
+    expect(await adapter.findOne('users', 'id', 1, ['position'])).toEqual({ position: 1 })
+    expect(await adapter.findOne('users', 'id', 2, ['position'])).toEqual({ position: 2 })
+    expect(await adapter.findOne('users', 'id', 3, ['position'])).toEqual({ position: 1 })
+
+    await move(scopedOrdered(), '/users?action=move&id=3', 'up', adapter, scope1)
+    expect(await adapter.findOne('users', 'id', 3, ['position'])).toEqual({ position: 1 })
+
+    await run(scopedOrdered(), '/users?action=new', {
+      adapter, method: 'POST', scope: { account_id: 2 },
+      body: { name: 'Lin', email: 'lin@globex.test', role: 'member' },
+    })
+    expect(await adapter.findOne('users', 'id', 4, ['position'])).toEqual({ position: 2 })
   })
 })

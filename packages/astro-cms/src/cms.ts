@@ -1,33 +1,99 @@
 import type { FormConfig } from '@mattthehat/astro-forms/server'
 import type { CmsField, CmsFieldMap, CmsRow, ColumnFormat, ColumnConfig } from './types'
 import type { Column, CellValue, CellContent, Decorator } from './components/types'
+import { defaultMessages, type CmsMessages } from './messages'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
-const text = (v: unknown): string => (v === null || v === undefined || v === '' ? '—' : String(v))
+const isBlank = (v: unknown) => v === null || v === undefined || v === ''
 
-const formatters: Record<ColumnFormat, (v: unknown) => CellValue> = {
-  text,
-  date: v =>
-    v instanceof Date ? new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' }).format(v) : text(v),
-  datetime: v =>
-    v instanceof Date
-      ? new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(v)
-      : text(v),
-  // Booleans render as a tick or cross icon rather than words
-  bool: v =>
-    v
-      ? { icon: 'lucide:check', iconVariant: 'success', label: 'Yes' }
-      : { icon: 'lucide:x', iconVariant: 'error', label: 'No' },
-  currency: v =>
-    v === null || v === undefined
-      ? '—'
-      : new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(Number(v)),
+const formattersFor = (m: CmsMessages): Record<ColumnFormat, (v: unknown) => CellValue> => {
+  const text = (v: unknown): string => (isBlank(v) ? m.empty : String(v))
+  return {
+    text,
+    date: v =>
+      v instanceof Date ? new Intl.DateTimeFormat(m.locale, { dateStyle: 'medium' }).format(v) : text(v),
+    datetime: v =>
+      v instanceof Date
+        ? new Intl.DateTimeFormat(m.locale, { dateStyle: 'medium', timeStyle: 'short' }).format(v)
+        : text(v),
+    // Booleans render as a tick or cross icon rather than words
+    bool: v =>
+      v
+        ? { icon: 'lucide:check', iconVariant: 'success', label: m.yes }
+        : { icon: 'lucide:x', iconVariant: 'error', label: m.no },
+    currency: v =>
+      v === null || v === undefined
+        ? m.empty
+        : new Intl.NumberFormat(m.locale, { style: 'currency', currency: m.currency }).format(Number(v)),
+  }
+}
+
+/** Related-row labels per relation field: field key → stringified id → label */
+export type RelationLabels = Record<string, Map<string, string>>
+
+/** What turning stored values into table cells and view values needs beyond the fields */
+export type DisplayOptions = {
+  messages?: CmsMessages
+  /** Labels for relation fields, so a foreign key shows as its related row's name */
+  relationLabels?: RelationLabels
+  /**
+   * Loaded choices per field (from `loadOptions`), so a stored value shows as its
+   * label. Fields with static `options` are labelled without this.
+   */
+  optionLabels?: RelationLabels
+  /** Turns a stored upload value into a URL; stored values are used as-is without it */
+  fileUrl?: (stored: string) => string
+}
+
+const IMAGE = /\.(avif|gif|jpe?g|png|svg|webp)$/i
+
+/** A link-wrapped copy of a cell */
+const linked = (cell: CellValue, href: string | undefined): CellValue =>
+  href === undefined ? cell : typeof cell === 'string' ? { text: cell, href } : { ...cell, href }
+
+/**
+ * Resolves what a relation or upload field actually shows. Relations swap the
+ * foreign key for the related row's label (falling back to the raw id) and link
+ * to it; uploads become a thumbnail or a file link. Other fields pass through.
+ */
+const presentValue = (
+  key: string,
+  field: CmsField,
+  value: unknown,
+  opts: DisplayOptions
+): { value: unknown; cell?: CellValue; href?: string } => {
+  if (field.relation && !isBlank(value)) {
+    const label = opts.relationLabels?.[key]?.get(String(value))
+    const { basePath } = field.relation
+    return {
+      value: label ?? value,
+      href: basePath ? `${basePath}?action=view&id=${encodeURIComponent(String(value))}` : undefined,
+    }
+  }
+  const labels = opts.optionLabels?.[key] ?? (field.options ? new Map(field.options.map((o) => [o.value, o.label])) : undefined)
+  if (labels && !isBlank(value)) {
+    // Multi-value fields (checkbox groups, multi-selects) show every label; an
+    // unknown value shows as itself rather than disappearing
+    const label = (v: unknown) => labels.get(String(v)) ?? String(v)
+    return { value: Array.isArray(value) ? value.map(label).join(', ') : label(value) }
+  }
+  if (field.type === 'file' && !isBlank(value)) {
+    const stored = String(value)
+    const url = opts.fileUrl ? opts.fileUrl(stored) : stored
+    const name = stored.split('/').pop() ?? stored
+    return {
+      value,
+      cell: IMAGE.test(stored) ? { image: url, label: name, href: url } : { text: name, href: url },
+    }
+  }
+  return { value }
 }
 
 /** Builds a decorator from a list-column config: a named format, then optional pill/prefix/suffix */
-const buildDecorator = (col: ColumnConfig): Decorator => {
+const buildDecorator = (col: ColumnConfig, m: CmsMessages): Decorator => {
   if (col.decorate) return col.decorate
+  const formatters = formattersFor(m)
   return (value) => {
     const base = formatters[col.format ?? 'text'](value)
     if (!col.pill && !col.prefix && !col.suffix) return base
@@ -60,16 +126,23 @@ export const defaultVisibleColumns = (fields: CmsFieldMap): string[] =>
  * to the field label. Pass `visible` to restrict (and it alone decides
  * visibility — `hidden` only supplies the default set).
  */
-export const tableColumns = (fields: CmsFieldMap, visible?: Iterable<string>): Column[] => {
+export const tableColumns = (fields: CmsFieldMap, visible?: Iterable<string>, opts: DisplayOptions = {}): Column[] => {
   const shown = visible ? new Set(visible) : null
+  const m = opts.messages ?? defaultMessages
   return Object.entries(fields)
     .filter(([key, field]) => field.list && (shown ? shown.has(key) : field.hidden !== true))
     .map(([key, field]) => {
       const col = listConfig(field)
+      const decorate = buildDecorator(col, m)
       return {
         key,
         label: col.label ?? field.label ?? key,
-        format: buildDecorator(col),
+        format: (value: unknown, row: CmsRow) => {
+          const presented = presentValue(key, field, value, opts)
+          // A custom decorator takes over entirely; it sees the label for a relation
+          if (presented.cell && !col.decorate) return presented.cell
+          return linked(decorate(presented.value, row), presented.href)
+        },
         // Boolean columns are icon-only, so centre the whole column incl. header
         align: col.format === 'bool' ? ('centre' as const) : undefined,
         sortable: field.sort ?? false,
@@ -81,8 +154,9 @@ export const tableColumns = (fields: CmsFieldMap, visible?: Iterable<string>): C
 
 /** Builds the FormConfig for a given mode from the resource fields */
 export const formConfigFor = (fields: CmsFieldMap, mode: 'add' | 'edit'): FormConfig => {
+  // Computed fields are derived from the row, so there is nothing to type in
   const included = Object.entries(fields).filter(([, f]) =>
-    mode === 'add' ? f.add !== false : f.edit !== false
+    !f.compute && (mode === 'add' ? f.add !== false : f.edit !== false)
   )
   const hasFile = included.some(([, f]) => f.type === 'file')
   return {
@@ -111,7 +185,7 @@ export const rowFromForm = (data: Record<string, unknown>, fields: CmsFieldMap):
   const row: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(data)) {
     const field = fields[key]
-    if (!field || field.virtual) continue
+    if (!field || field.virtual || field.compute) continue
     row[key] = coerceValue(value, field)
   }
   return row
@@ -151,22 +225,29 @@ export const rowToFormValues = (
 // ── View (read-only detail) ──────────────────────────────────────────────────
 
 /** Formats a DB value for the read-only view screen */
-const displayValue = (value: unknown, field: CmsField): CellValue => {
+const displayValue = (key: string, value: unknown, field: CmsField, row: CmsRow, opts: DisplayOptions): CellValue => {
+  const m = opts.messages ?? defaultMessages
+  const formatters = formattersFor(m)
   const col = listConfig(field)
-  if (col.decorate) return col.decorate(value, {})
-  if (col.format) return formatters[col.format](value)
-  if (field.type === 'switch' || field.type === 'checkbox') return value ? 'Yes' : 'No'
-  if (value instanceof Date) return formatters[field.type === 'date' ? 'date' : 'datetime'](value)
-  return text(value)
+  const presented = presentValue(key, field, value, opts)
+  if (col.decorate) return linked(col.decorate(presented.value, row), presented.href)
+  if (presented.cell) return presented.cell
+  const shown = presented.value
+  let cell: CellValue
+  if (col.format) cell = formatters[col.format](shown)
+  else if (field.type === 'switch' || field.type === 'checkbox') cell = shown ? m.yes : m.no
+  else if (shown instanceof Date) cell = formatters[field.type === 'date' ? 'date' : 'datetime'](shown)
+  else cell = formatters.text(shown)
+  return linked(cell, presented.href)
 }
 
 export type ViewItem = { key: string; label: string; value: CellValue }
 
 /** Builds the label/value pairs for the view screen from a row */
-export const viewItemsFor = (row: Record<string, unknown>, fields: CmsFieldMap): ViewItem[] =>
+export const viewItemsFor = (row: Record<string, unknown>, fields: CmsFieldMap, opts: DisplayOptions = {}): ViewItem[] =>
   Object.entries(fields)
     .filter(([, f]) => f.view !== false)
-    .map(([key, f]) => ({ key, label: f.label ?? key, value: displayValue(row[key], f) }))
+    .map(([key, f]) => ({ key, label: f.label ?? key, value: displayValue(key, row[key], f, row, opts) }))
 
 /** DB columns to SELECT: id plus every field backed by a real column */
 export const selectColumns = (fields: CmsFieldMap, idColumn: string): string[] => [

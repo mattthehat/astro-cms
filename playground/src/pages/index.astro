@@ -3,12 +3,14 @@ import { Cms, runCmsResource } from '@mattthehat/astro-cms';
 import Layout from '../layouts/Layout.astro';
 import { gigs } from '../resources/gigs';
 import { adapter } from '../lib/adapter';
+import { storage } from '../lib/storage';
 
 const result = await runCmsResource(gigs, {
   request: Astro.request,
   url: Astro.url,
   cookies: Astro.cookies,
   adapter,
+  storage,
 });
 
 if ('redirect' in result) return Astro.redirect(result.redirect);

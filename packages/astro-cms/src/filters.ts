@@ -1,3 +1,4 @@
+import type { FieldOption } from '@mattthehat/astro-forms/server'
 import type { FilterState } from './types'
 
 /**
@@ -8,11 +9,27 @@ export type FilterDef =
   | { type: 'dateRange'; key: string; label: string; column: string }
   | { type: 'present'; key: string; label: string; column: string }
   | { type: 'bool'; key: string; label: string; column: string }
-  | { type: 'select'; key: string; label: string; column: string; options: { value: string; label: string }[] }
+  /**
+   * A dropdown of choices. Give `options`, or name a `field` whose choices (static
+   * `options` or `loadOptions`) to reuse — omitting both reuses the field named
+   * by `column`.
+   */
+  | { type: 'select'; key: string; label: string; column: string; options?: FieldOption[]; field?: string }
   // Tri-state on a NOT-NULL text column: "set" (non-empty) vs "unset" (empty)
   | { type: 'nonempty'; key: string; label: string; column: string; setLabel?: string; unsetLabel?: string }
+  /**
+   * A select of the related rows for a relation field. `field` names the field
+   * whose `relation` supplies the choices; it defaults to `column`.
+   */
+  | { type: 'relation'; key: string; label: string; column: string; field?: string }
 
 export type CmsFilters = FilterDef[]
+
+/** Filters as the view receives them: every select has its options, and relation filters are selects */
+export type ResolvedFilters = (
+  | Exclude<FilterDef, { type: 'relation' | 'select' }>
+  | { type: 'select'; key: string; label: string; column: string; options: FieldOption[] }
+)[]
 
 /**
  * Translates the current query string into the DB-agnostic filter state the
@@ -33,7 +50,7 @@ export const filterStatesFrom = (params: URLSearchParams, filters: CmsFilters = 
     } else if (f.type === 'bool') {
       // Checkbox: only narrows to true rows when ticked
       if (params.get(f.key) === '1') states.push({ type: 'bool', column: f.column })
-    } else if (f.type === 'select') {
+    } else if (f.type === 'select' || f.type === 'relation') {
       const v = params.get(f.key)
       if (v) states.push({ type: 'select', column: f.column, value: v })
     } else if (f.type === 'nonempty') {

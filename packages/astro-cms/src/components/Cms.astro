@@ -19,62 +19,64 @@ type Props = {
 
 const { config, state, url } = Astro.props;
 const { basePath, singular } = config;
-const plural = resourcePlural(config);
+const m = state.messages;
+const plural = resourcePlural(config, m);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const params = url.searchParams;
 
 // Read-once flash messages from the cookie (set by the resource on redirect)
 const flashes = takeFlash(Astro.cookies);
 
-const newHeading = config.labels?.newHeading ?? `New ${singular}`;
 const title =
   state.mode === 'form'
-    ? state.formMode === 'edit' ? `Edit ${singular}` : newHeading
-    : state.mode === 'view' ? `View ${singular}` : plural;
+    ? state.formMode === 'edit' ? m.editHeading(singular) : config.labels?.newHeading ?? m.newHeading(singular)
+    : state.mode === 'view' ? m.viewHeading(singular) : m.listHeading(plural);
 
 const meta = (l: Extract<CmsState, { mode: 'list' }>['listing']) => {
-  if (l.total === 0) return `No ${plural.toLowerCase()} found`;
-  if (l.rows.length === 0) return `Showing 0 of ${l.total}`;
+  if (l.total === 0) return m.noneFound(plural);
+  if (l.rows.length === 0) return m.showing(0, 0, l.total);
   const start = (l.page - 1) * l.perPage + 1;
   const end = start + l.rows.length - 1;
-  return `Showing ${start === end ? start : `${start}–${end}`} of ${l.total}`;
+  return m.showing(start, end, l.total);
 };
+
 
 // Scope-aware links: a scoped child keeps its `?account_id=…` on every link it
 // builds, so navigating within it stays under the same parent.
 const sq = state.scopeQuery ? `&${state.scopeQuery}` : '';
 const listHref = state.scopeQuery ? `${basePath}?${state.scopeQuery}` : basePath;
 const nav = state.scopeNav;
+const backLabel = m.backTo(nav ? m.childList(nav.parentLabel, plural) : plural.toLowerCase());
 ---
 
 <div class="ac-cms">
   {flashes.map((f) => (
-    <Alert variant={f.variant} dismissable>
+    <Alert variant={f.variant} dismissable messages={m}>
       {f.message}
       {f.href ? <> <a href={f.href} style="color: inherit; text-decoration: underline; word-break: break-all;">{f.href}</a></> : null}
     </Alert>
   ))}
 
   {nav && (
-    <nav class="ac-breadcrumb" aria-label="Breadcrumb">
+    <nav class="ac-breadcrumb" aria-label={m.breadcrumb}>
       <a class="ac-breadcrumb__link" href={nav.parentListHref}>{nav.parentListLabel}</a>
       <span class="ac-breadcrumb__sep" aria-hidden="true">›</span>
       <a class="ac-breadcrumb__link" href={nav.parentViewHref}>{nav.parentLabel}</a>
       <span class="ac-breadcrumb__sep" aria-hidden="true">›</span>
-      <a class="ac-breadcrumb__link" href={listHref}>{cap(plural)}</a>
+      <a class="ac-breadcrumb__link" href={listHref}>{m.listHeading(plural)}</a>
     </nav>
   )}
 
   {state.mode === 'form' ? (
     <div class="ac-page">
-      <a class="ac-page__back" href={listHref}>‹ Back to {nav ? `${nav.parentLabel}’s ${plural.toLowerCase()}` : plural.toLowerCase()}</a>
+      <a class="ac-page__back" href={listHref}>{backLabel}</a>
       <h1 class="ac-page__title">{cap(title)}</h1>
       {state.formMode === 'create' && config.labels?.createNote && (
         <p class="ac-page__meta">{config.labels.createNote}</p>
       )}
       <Form config={state.form} values={state.values} errors={state.errors} serverError={state.serverError}>
         <button class="af-field__button" type="submit">
-          {state.formMode === 'edit' ? 'Save changes' : config.labels?.createSubmit ?? `Create ${singular}`}
+          {state.formMode === 'edit' ? m.saveChanges : config.labels?.createSubmit ?? m.createSubmit(singular)}
         </button>
       </Form>
       {/* Warn before leaving with unsaved changes (submitting clears the flag) */}
@@ -97,10 +99,10 @@ const nav = state.scopeNav;
     </div>
   ) : state.mode === 'view' ? (
     <div class="ac-page ac-page--narrow">
-      <a class="ac-page__back" href={listHref}>‹ Back to {nav ? `${nav.parentLabel}’s ${plural.toLowerCase()}` : plural.toLowerCase()}</a>
+      <a class="ac-page__back" href={listHref}>{backLabel}</a>
       <div class="ac-page__header">
         <h1 class="ac-page__title">{cap(title)}</h1>
-        {state.canEdit && <a class="ac-page__cta" href={`${basePath}?action=edit&id=${encodeURIComponent(String(state.id))}${sq}`}>Edit</a>}
+        {state.canEdit && <a class="ac-page__cta" href={`${basePath}?action=edit&id=${encodeURIComponent(String(state.id))}${sq}`}>{m.edit}</a>}
       </div>
       <dl class="ac-detail">
         {state.items.map((item) => (
@@ -115,8 +117,13 @@ const nav = state.scopeNav;
     <div class="ac-page">
       <div class="ac-page__header">
         <div>
-          <h1 class="ac-page__title">{cap(plural)}</h1>
-          <p class="ac-page__meta">{meta(state.listing)}</p>
+          <h1 class="ac-page__title">{title}</h1>
+          <p class="ac-page__meta">
+            {meta(state.listing)}
+            {state.reorder?.available && !state.reorder.active && (
+              <> · <a class="ac-page__meta-link" href={state.reorder.manualHref}>{m.switchToManualOrder}</a></>
+            )}
+          </p>
         </div>
       </div>
       <FilterBar
@@ -125,10 +132,11 @@ const nav = state.scopeNav;
         searchColumns={state.searchColumns}
         params={params}
         basePath={basePath}
+        messages={m}
       >
         {state.canCreate && !state.trash && (
           <a slot="actions" class="ac-page__cta" href={`${basePath}?action=new${sq}`}>
-            {config.labels?.newCta ?? `+ New ${singular}`}
+            {config.labels?.newCta ?? m.newCta(singular)}
           </a>
         )}
       </FilterBar>
@@ -142,9 +150,10 @@ const nav = state.scopeNav;
         csv={state.csv}
         softDelete={state.softDelete}
         trash={state.trash}
+        messages={m}
       />
       {state.bulkActions.length > 0 && (
-        <BulkBar actions={state.bulkActions} basePath={basePath} url={url} />
+        <BulkBar actions={state.bulkActions} basePath={basePath} url={url} messages={m} />
       )}
       <Table
         columns={state.columns}
@@ -153,10 +162,16 @@ const nav = state.scopeNav;
         order={state.order}
         idColumn={state.idColumn}
         selectionForm={state.bulkActions.length > 0 ? 'ac-bulk' : undefined}
-        emptyMessage={state.trash ? `No deleted ${plural.toLowerCase()}.` : `No ${plural.toLowerCase()} match.`}
+        emptyMessage={state.trash ? m.noneDeleted(plural) : m.noneMatch(plural)}
+        messages={m}
         actions={state.actions}
+        reorder={state.reorder && {
+          ...state.reorder,
+          isFirstPage: state.listing.page <= 1,
+          isLastPage: state.listing.page >= state.listing.totalPages,
+        }}
       />
-      <Pagination page={state.listing.page} totalPages={state.listing.totalPages} url={url} />
+      <Pagination page={state.listing.page} totalPages={state.listing.totalPages} url={url} messages={m} />
     </div>
   )}
 </div>

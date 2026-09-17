@@ -139,6 +139,17 @@ export const atlasAdapter = (orm: MySQLORM): CmsAdapter => ({
     })
   },
 
+  async findByIds(table, idColumn, ids, columns) {
+    if (ids.length === 0) return []
+    const { rows } = await orm.getData<CmsRow>({
+      table,
+      idField: idColumn,
+      fields: fieldsFor(columns),
+      whereIn: { [idColumn]: ids as DbValue[] },
+    })
+    return rows
+  },
+
   async create(table, data) {
     return orm.insertData(table, asDbRow(data))
   },
@@ -160,6 +171,16 @@ export const atlasAdapter = (orm: MySQLORM): CmsAdapter => ({
       `DELETE FROM ${escapeIdent(table)} WHERE ${escapeIdent(idColumn)} IN (${placeholders})`,
       ids as DbValue[]
     )
+  },
+
+  async reorder(table, idColumn, column, updates) {
+    if (updates.length === 0) return
+    // One transaction, so a failure part-way can't leave two rows sharing a position
+    await orm.withTransaction(async (tx) => {
+      for (const { id, value } of updates) {
+        await orm.updateData({ table, data: { [column]: value }, where: [`${escapeIdent(idColumn)} = ?`], values: [id] }, tx)
+      }
+    })
   },
 
   mapError: mapMysqlError,

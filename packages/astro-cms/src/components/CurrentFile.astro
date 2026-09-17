@@ -1,0 +1,32 @@
+---
+// Rendered by astro-forms as a `custom` field directly after an upload field on
+// the edit form: previews the stored file and offers a checkbox to remove it.
+// The checkbox is this field's own control, so parseForm reads it by `name`.
+type Props = {
+  name: string;
+  id?: string;
+  label?: string;
+  disabled?: boolean;
+  width?: number;
+  /** The stored file's URL */
+  url: string;
+  /** Display name, e.g. the stored file name */
+  fileName: string;
+  image: boolean;
+  removeLabel: string;
+};
+
+const { name, id = name, label, disabled, width, url, fileName, image, removeLabel } = Astro.props;
+---
+
+<div class={`af-field ac-current-file${width ? ` af-field--${width}` : ''}`}>
+  {label && <span class="af-field__label">{label}</span>}
+  <a class="ac-current-file__link" href={url} target="_blank" rel="noopener">
+    {image ? <img class="ac-current-file__image" src={url} alt={fileName} loading="lazy" /> : null}
+    <span class="ac-current-file__name">{fileName}</span>
+  </a>
+  <div class="af-field__checkbox-row">
+    <input id={id} name={name} type="checkbox" class="af-field__checkbox" disabled={disabled} />
+    <label class="af-field__checkbox-label" for={id}>{removeLabel}</label>
+  </div>
+</div>

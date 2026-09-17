@@ -1,12 +1,14 @@
 ---
 import Icon from './icons/Icon.astro';
+import { defaultMessages, type CmsMessages } from '../messages';
 
 type Props = {
   variant?: 'success' | 'warning' | 'error' | 'info';
   dismissable?: boolean;
+  messages?: CmsMessages;
 };
 
-const { variant = 'info', dismissable = false } = Astro.props;
+const { variant = 'info', dismissable = false, messages: m = defaultMessages } = Astro.props;
 const icons = {
   success: 'circle-check',
   warning: 'triangle-alert',
@@ -19,7 +21,7 @@ const icons = {
   <Icon name={icons[variant]} class="ac-alert__icon" size={20} aria-hidden="true" />
   <div class="ac-alert__content"><slot /></div>
   {dismissable && (
-    <button type="button" class="ac-alert__dismiss" aria-label="Dismiss">
+    <button type="button" class="ac-alert__dismiss" aria-label={m.dismiss}>
       <Icon name="x" size={16} aria-hidden="true" />
     </button>
   )}

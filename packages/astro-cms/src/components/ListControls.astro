@@ -1,5 +1,6 @@
 ---
 import Icon from './icons/Icon.astro';
+import { defaultMessages, type CmsMessages } from '../messages';
 
 type Props = {
   url: URL;
@@ -11,9 +12,10 @@ type Props = {
   csv: boolean;
   softDelete: boolean;
   trash: boolean;
+  messages?: CmsMessages;
 };
 
-const { url, basePath, perPage, perPageOptions, allColumns, visibleColumns, csv, softDelete, trash } = Astro.props;
+const { url, basePath, perPage, perPageOptions, allColumns, visibleColumns, csv, softDelete, trash, messages: m = defaultMessages } = Astro.props;
 
 // This form controls page size and columns, so it owns those params; everything
 // else (search, filters, sort, trash) rides along as hidden inputs to survive
@@ -39,9 +41,9 @@ const hasForm = showPerPage || showColumns;
 {(hasForm || csv || softDelete) && (
   <div class="ac-controls">
     {softDelete && (
-      <div class="ac-controls__toggle" role="group" aria-label="Show active or deleted rows">
-        <a class:list={['ac-controls__tab', { 'ac-controls__tab--active': !trash }]} href={link({ trash: null })}>Active</a>
-        <a class:list={['ac-controls__tab', { 'ac-controls__tab--active': trash }]} href={link({ trash: '1' })}>Deleted</a>
+      <div class="ac-controls__toggle" role="group" aria-label={m.activeOrDeleted}>
+        <a class:list={['ac-controls__tab', { 'ac-controls__tab--active': !trash }]} href={link({ trash: null })}>{m.active}</a>
+        <a class:list={['ac-controls__tab', { 'ac-controls__tab--active': trash }]} href={link({ trash: '1' })}>{m.deleted}</a>
       </div>
     )}
 
@@ -53,7 +55,7 @@ const hasForm = showPerPage || showColumns;
           <details class="ac-controls__menu">
             <summary class="ac-controls__button">
               <Icon name="columns-3" size={14} aria-hidden="true" />
-              Columns
+              {m.columns}
               <Icon name="chevron-down" size={14} aria-hidden="true" />
             </summary>
             <div class="ac-controls__panel">
@@ -69,31 +71,31 @@ const hasForm = showPerPage || showColumns;
                   {column.label}
                 </label>
               ))}
-              <button type="submit" class="ac-controls__apply">Apply</button>
+              <button type="submit" class="ac-controls__apply">{m.apply}</button>
             </div>
           </details>
         )}
 
         {showPerPage && (
           <label class="ac-controls__perpage">
-            <span class="ac-sr-only">Rows per page</span>
+            <span class="ac-sr-only">{m.rowsPerPage}</span>
             <select name="perPage" class="ac-controls__select">
               {perPageOptions.map(option => (
-                <option value={option} selected={option === perPage}>{option} per page</option>
+                <option value={option} selected={option === perPage}>{m.perPageOption(option)}</option>
               ))}
             </select>
           </label>
         )}
 
         {/* Hidden once JS can auto-submit on change */}
-        <button type="submit" class="ac-controls__button" data-ac-controls-go>Apply</button>
+        <button type="submit" class="ac-controls__button" data-ac-controls-go>{m.apply}</button>
       </form>
     )}
 
     {csv && (
       <a class="ac-controls__button" href={link({ action: 'export' })} download>
         <Icon name="download" size={14} aria-hidden="true" />
-        Export CSV
+        {m.exportCsv}
       </a>
     )}
   </div>

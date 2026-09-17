@@ -4,14 +4,16 @@ export {
   defineResource,
   runCmsResource,
   resourcePlural,
-  pluralise,
 } from './cms-resource'
+export { defaultMessages, resolveMessages, pluralise } from './messages'
+export type { CmsMessages } from './messages'
 export type {
   ResourceConfig,
   BulkAction,
   ScopeConfig,
   ChildLink,
   ScopeNav,
+  ReorderState,
   CmsHooks,
   CmsContext,
   CmsUser,
@@ -29,16 +31,20 @@ export type {
   CmsFieldMap,
   CmsId,
   CmsRow,
+  CmsStorage,
+  RelationConfig,
+  OptionsContext,
   ColumnConfig,
   ColumnFormat,
   FilterState,
   ListQuery,
   MappedError,
+  PositionUpdate,
   SortSpec,
 } from './types'
 
 export { filterStatesFrom, hasActiveFilters } from './filters'
-export type { CmsFilters, FilterDef } from './filters'
+export type { CmsFilters, FilterDef, ResolvedFilters } from './filters'
 
 export {
   tableColumns,
@@ -56,7 +62,7 @@ export {
   searchableColumns,
   sortableColumns,
 } from './cms'
-export type { ViewItem } from './cms'
+export type { ViewItem, DisplayOptions, RelationLabels } from './cms'
 
 export { setFlash, takeFlash } from './flash'
 

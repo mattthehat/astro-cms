@@ -59,6 +59,7 @@
     "./styles.scss": "./styles/cms.scss",
     "./Cms.astro": "./src/components/Cms.astro",
     "./adapters/atlas-mysql": "./src/adapters/atlas-mysql.ts",
-    "./adapters/memory": "./src/adapters/memory.ts"
+    "./adapters/memory": "./src/adapters/memory.ts",
+    "./storage/disk": "./src/storage/disk.ts"
   }
 }

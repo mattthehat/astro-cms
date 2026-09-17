@@ -98,6 +98,27 @@ const contract = (name: string, makeAdapter: () => Promise<CmsAdapter> | CmsAdap
       expect((await adapter.findMany(base)).total).toBe(1)
     })
 
+    it('findByIds returns exactly the rows asked for, if implemented', async () => {
+      const adapter = await makeAdapter()
+      if (!adapter.findByIds) return
+      const rows = await adapter.findByIds('items', 'id', [3, 1, 99], ['id', 'name'])
+      expect([...rows].sort((x, y) => Number(x.id) - Number(y.id))).toEqual([{ id: 1, name: 'Alpha' }, { id: 3, name: 'Gamma' }])
+      expect(await adapter.findByIds('items', 'id', [], ['id'])).toEqual([])
+    })
+
+    it('reorder writes each position, if implemented', async () => {
+      const adapter = await makeAdapter()
+      if (!adapter.reorder) return
+
+      await adapter.reorder('items', 'id', 'score', [{ id: 1, value: 3 }, { id: 3, value: 1 }])
+      expect(await adapter.findOne('items', 'id', 1, ['score'])).toEqual({ score: 3 })
+      expect(await adapter.findOne('items', 'id', 2, ['score'])).toEqual({ score: 9 })
+      expect(await adapter.findOne('items', 'id', 3, ['score'])).toEqual({ score: 1 })
+
+      // An empty batch is a no-op
+      await adapter.reorder('items', 'id', 'score', [])
+    })
+
     it('mapError always yields something renderable', async () => {
       const adapter = await makeAdapter()
       const mapped = adapter.mapError(new Error('boom'), {})
@@ -193,4 +214,36 @@ describe('atlas-mysql mapError', () => {
 it('atlasAdapter satisfies CmsAdapter', () => {
   const make: (orm: never) => CmsAdapter = atlasAdapter
   expect(typeof make).toBe('function')
+})
+
+describe('atlas-mysql reorder', () => {
+  it('writes every position inside one transaction', async () => {
+    const calls: { config: unknown; tx: unknown }[] = []
+    const tx = { id: 'tx' }
+    const orm = {
+      withTransaction: async (fn: (t: unknown) => Promise<unknown>) => fn(tx),
+      updateData: async (config: unknown, t: unknown) => void calls.push({ config, tx: t }),
+    }
+    const adapter = atlasAdapter(orm as unknown as Parameters<typeof atlasAdapter>[0])
+
+    await adapter.reorder!('menu', 'id', 'position', [{ id: 4, value: 1 }, { id: 7, value: 2 }])
+    expect(calls).toEqual([
+      { config: { table: 'menu', data: { position: 1 }, where: ['`id` = ?'], values: [4] }, tx },
+      { config: { table: 'menu', data: { position: 2 }, where: ['`id` = ?'], values: [7] }, tx },
+    ])
+  })
+})
+
+describe('atlas-mysql findByIds', () => {
+  it('selects with a bound IN list and skips the query for no ids', async () => {
+    const calls: unknown[] = []
+    const orm = { getData: async (config: unknown) => (calls.push(config), { rows: [{ id: 2, name: 'Two' }], count: 1 }) }
+    const adapter = atlasAdapter(orm as unknown as Parameters<typeof atlasAdapter>[0])
+
+    expect(await adapter.findByIds!('venues', 'id', [2, 5], ['id', 'name'])).toEqual([{ id: 2, name: 'Two' }])
+    expect(calls).toEqual([{ table: 'venues', idField: 'id', fields: { id: 'id', name: 'name' }, whereIn: { id: [2, 5] } }])
+
+    expect(await adapter.findByIds!('venues', 'id', [], ['id'])).toEqual([])
+    expect(calls).toHaveLength(1)
+  })
 })

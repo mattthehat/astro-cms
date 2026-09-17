@@ -8,9 +8,15 @@ const { content } = Astro.props;
 const c: CellContent = typeof content === 'string' ? { text: content } : content;
 const inner = `${c.prefix ?? ''}${c.text ?? ''}${c.suffix ?? ''}`;
 const iconOnly = c.text === undefined || c.text === '';
+// Links wrap whatever the content renders as
+const Wrap = c.href ? 'a' : Fragment;
+const wrapProps = c.href ? { href: c.href, class: 'ac-table-cell__link' } : {};
 ---
 
-{c.pill ? (
+<Wrap {...wrapProps}>
+{c.image ? (
+  <img class="ac-table-cell__image" src={c.image} alt={c.label ?? ''} loading="lazy" />
+) : c.pill ? (
   <span class={`ac-table-cell__pill ac-table-cell__pill--${c.pill}`}>
     {c.icon ? <Icon name={c.icon} size={13} aria-hidden="true" /> : null}
     {inner ? <span>{inner}</span> : null}
@@ -27,3 +33,4 @@ const iconOnly = c.text === undefined || c.text === '';
 ) : (
   <Fragment>{inner}</Fragment>
 )}
+</Wrap>

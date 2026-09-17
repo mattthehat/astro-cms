@@ -1,17 +1,19 @@
 ---
 import Icon from './icons/Icon.astro';
-import type { CmsFilters } from '../filters';
+import type { ResolvedFilters } from '../filters';
 import { hasActiveFilters } from '../filters';
+import { defaultMessages, type CmsMessages } from '../messages';
 
 type Props = {
-  filters?: CmsFilters;
+  filters?: ResolvedFilters;
   showSearch?: boolean;
   searchColumns?: string[];
   params: URLSearchParams;
   basePath: string;
+  messages?: CmsMessages;
 };
 
-const { filters = [], showSearch = false, searchColumns = [], params, basePath } = Astro.props;
+const { filters = [], showSearch = false, searchColumns = [], params, basePath, messages: m = defaultMessages } = Astro.props;
 const val = (k: string) => params.get(k) ?? '';
 
 // Active filter count (excludes the search box) drives the toggle badge and
@@ -48,11 +50,11 @@ const clearHref = clearQuery ? `${basePath}?${clearQuery}` : basePath;
           type="search"
           name="q"
           value={val('q')}
-          placeholder="Search…"
+          placeholder={m.searchPlaceholder}
           class="ac-toolbar__search-input"
-          aria-label="Search"
+          aria-label={m.search}
         />
-        <button type="submit" class="ac-toolbar__search-btn">Search</button>
+        <button type="submit" class="ac-toolbar__search-btn">{m.search}</button>
       </div>
     ) : null}
 
@@ -64,13 +66,13 @@ const clearHref = clearQuery ? `${basePath}?${clearQuery}` : basePath;
         aria-controls="ac-filter-panel"
       >
         <Icon name="funnel" size={16} aria-hidden="true" />
-        Filters
+        {m.filters}
         {filterCount > 0 ? <span class="ac-toolbar__badge">{filterCount}</span> : null}
         <Icon name="chevron-down" size={14} aria-hidden="true" class="ac-toolbar__chevron" />
       </button>
     ) : null}
 
-    {anyActive ? <a href={clearHref} class="ac-toolbar__clear">Clear all</a> : null}
+    {anyActive ? <a href={clearHref} class="ac-toolbar__clear">{m.clearAll}</a> : null}
 
     <div class="ac-toolbar__actions"><slot name="actions" /></div>
   </div>
@@ -90,19 +92,19 @@ const clearHref = clearQuery ? `${basePath}?${clearQuery}` : basePath;
                 <span class="ac-toolbar__label">{f.label}</span>
                 {f.type === 'dateRange' ? (
                   <div class="ac-toolbar__range">
-                    <input type="date" name={`${f.key}_from`} value={val(`${f.key}_from`)} class="ac-toolbar__input" aria-label={`${f.label} from`} />
+                    <input type="date" name={`${f.key}_from`} value={val(`${f.key}_from`)} class="ac-toolbar__input" aria-label={m.dateFrom(f.label)} />
                     <span class="ac-toolbar__range-sep" aria-hidden="true">–</span>
-                    <input type="date" name={`${f.key}_to`} value={val(`${f.key}_to`)} class="ac-toolbar__input" aria-label={`${f.label} to`} />
+                    <input type="date" name={`${f.key}_to`} value={val(`${f.key}_to`)} class="ac-toolbar__input" aria-label={m.dateTo(f.label)} />
                   </div>
                 ) : f.type === 'nonempty' ? (
                   <select name={f.key} class="ac-toolbar__input">
-                    <option value="" selected={val(f.key) === ''}>Any</option>
-                    <option value="set" selected={val(f.key) === 'set'}>{f.setLabel ?? 'Set'}</option>
-                    <option value="unset" selected={val(f.key) === 'unset'}>{f.unsetLabel ?? 'Not set'}</option>
+                    <option value="" selected={val(f.key) === ''}>{m.any}</option>
+                    <option value="set" selected={val(f.key) === 'set'}>{f.setLabel ?? m.set}</option>
+                    <option value="unset" selected={val(f.key) === 'unset'}>{f.unsetLabel ?? m.notSet}</option>
                   </select>
                 ) : (
                   <select name={f.key} class="ac-toolbar__input">
-                    <option value="" selected={val(f.key) === ''}>Any</option>
+                    <option value="" selected={val(f.key) === ''}>{m.any}</option>
                     {f.options.map((o) => (
                       <option value={o.value} selected={val(f.key) === o.value}>{o.label}</option>
                     ))}
@@ -114,10 +116,10 @@ const clearHref = clearQuery ? `${basePath}?${clearQuery}` : basePath;
         ))}
       </div>
       <div class="ac-toolbar__panel-actions">
-        {anyActive ? <a href={basePath} class="ac-toolbar__reset">Reset</a> : null}
+        {anyActive ? <a href={basePath} class="ac-toolbar__reset">{m.reset}</a> : null}
         <button type="submit" class="ac-toolbar__apply">
           <Icon name="check" size={15} aria-hidden="true" />
-          Apply filters
+          {m.applyFilters}
         </button>
       </div>
     </div>

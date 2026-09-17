@@ -18,8 +18,12 @@ export type CellContent = {
   prefix?: string;
   /** Text rendered immediately after the value. */
   suffix?: string;
-  /** Accessible label when the cell is icon-only. */
+  /** Accessible label when the cell is icon-only, and the alt text of an image. */
   label?: string;
+  /** Wrap the content in a link to this URL. */
+  href?: string;
+  /** Show a thumbnail of this image URL (e.g. an uploaded file). */
+  image?: string;
 };
 
 /** A decorator returns either a plain string or a structured descriptor. */

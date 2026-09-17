@@ -106,6 +106,13 @@ export const memoryAdapter = (seed: MemorySeed = {}): CmsAdapter => {
       return Object.fromEntries(columns.map((c) => [c, rows[i][c]]))
     },
 
+    async findByIds(table, idColumn, ids, columns) {
+      const wanted = new Set(ids.map(String))
+      return rowsFor(table)
+        .filter((row) => wanted.has(String(row[idColumn])))
+        .map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])))
+    },
+
     async create(table, data) {
       const rows = rowsFor(table)
       // The id column isn't in the insert data, so assume the usual 'id'
@@ -133,6 +140,14 @@ export const memoryAdapter = (seed: MemorySeed = {}): CmsAdapter => {
       // Back to front so the splices don't shift indices we still need
       for (let i = rows.length - 1; i >= 0; i--) {
         if (wanted.has(String(rows[i][idColumn]))) rows.splice(i, 1)
+      }
+    },
+
+    async reorder(table, idColumn, column, updates) {
+      const rows = rowsFor(table)
+      for (const { id, value } of updates) {
+        const i = findIndex(rows, idColumn, id)
+        if (i !== -1) rows[i] = { ...rows[i], [column]: value }
       }
     },
 

@@ -3,6 +3,8 @@ import Icon from './icons/Icon.astro';
 import Cell from './Cell.astro';
 import type { Column, RowAction, CellValue } from './types';
 import type { SortSpec } from '../types';
+import type { ReorderState } from '../cms-resource';
+import { defaultMessages, type CmsMessages } from '../messages';
 
 type Props = {
   columns: Column[];
@@ -22,15 +24,23 @@ type Props = {
   selectionForm?: string;
   /** Column holding each row's id — the value submitted for a selected row */
   idColumn?: string;
+  /**
+   * Manual ordering. When active, each row gets a drag handle and move up/down
+   * buttons. `isFirstPage`/`isLastPage` disable the buttons that would move a
+   * row off the ends of the whole list.
+   */
+  reorder?: ReorderState & { isFirstPage: boolean; isLastPage: boolean };
+  messages?: CmsMessages;
 };
 
 const {
   columns, rows, caption, emptyMessage = 'Nothing to show yet.', actions = [],
-  url, order = [], selectionForm, idColumn = 'id',
+  url, order = [], selectionForm, idColumn = 'id', reorder, messages: m = defaultMessages,
 } = Astro.props;
 
-const EMPTY = '—';
+const EMPTY = m.empty;
 const selectable = Boolean(selectionForm);
+const reorderable = Boolean(reorder?.active);
 
 const positionOf = (column: string) => order.findIndex(o => o.column === column);
 
@@ -73,7 +83,7 @@ const columnAlign = (col: Column): Column['align'] => {
 };
 const aligns = new Map(columns.map(col => [col.key, columnAlign(col)]));
 
-const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 0);
+const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 0) + (reorderable ? 1 : 0);
 ---
 
 <div class="ac-table-wrap">
@@ -83,8 +93,11 @@ const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 
       <tr>
         {selectable ? (
           <th scope="col" class="ac-table__th ac-table__cell--centre ac-table__select">
-            <input type="checkbox" class="ac-check" data-ac-select-all aria-label="Select all rows on this page" />
+            <input type="checkbox" class="ac-check" data-ac-select-all aria-label={m.selectAll} />
           </th>
+        ) : null}
+        {reorderable ? (
+          <th scope="col" class="ac-table__th ac-table__reorder"><span class="ac-sr-only">{m.order}</span></th>
         ) : null}
         {columns.map(col => {
           const align = aligns.get(col.key);
@@ -101,7 +114,7 @@ const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 
                   href={sortHref(col.key, nextDir)}
                   data-ac-sort={col.key}
                   data-ac-dir={nextDir}
-                  title="Shift-click to sort by more than one column"
+                  title={m.sortHint}
                 >
                   {col.label}
                   {active
@@ -114,17 +127,21 @@ const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 
           }
           return <th scope="col" class={cls}>{col.label}</th>;
         })}
-        {actions.length > 0 ? <th scope="col" class="ac-table__th ac-table__cell--right"><span class="ac-sr-only">Actions</span></th> : null}
+        {actions.length > 0 ? <th scope="col" class="ac-table__th ac-table__cell--right"><span class="ac-sr-only">{m.actions}</span></th> : null}
       </tr>
     </thead>
-    <tbody>
+    <tbody
+      data-ac-reorder={reorderable ? reorder!.action : undefined}
+      data-ac-first-page={reorderable && reorder!.isFirstPage ? '' : undefined}
+      data-ac-last-page={reorderable && reorder!.isLastPage ? '' : undefined}
+    >
       {rows.length === 0 ? (
         <tr>
           <td class="ac-table__td ac-table__td--empty" colspan={totalCols}>{emptyMessage}</td>
         </tr>
       ) : null}
-      {rows.map(row => (
-        <tr class="ac-table__row">
+      {rows.map((row, i) => (
+        <tr class="ac-table__row" data-ac-id={reorderable ? String(row[idColumn]) : undefined}>
           {selectable ? (
             <td class="ac-table__td ac-table__cell--centre ac-table__select">
               <input
@@ -134,8 +151,44 @@ const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 
                 name="ids"
                 value={String(row[idColumn])}
                 data-ac-select
-                aria-label={`Select row ${row[idColumn]}`}
+                aria-label={m.selectRow(String(row[idColumn]))}
               />
+            </td>
+          ) : null}
+          {reorderable ? (
+            <td class="ac-table__td ac-table__reorder">
+              <div class="ac-table__reorder-inner">
+              <span class="ac-table__grip" data-ac-grip title={m.dragToReorder} aria-hidden="true">
+                <Icon name="grip-vertical" size={16} />
+              </span>
+              {/* Buttons work without JS and cross page boundaries; dragging stays within the page */}
+              <form method="post" action={`${reorder!.moveAction}&id=${encodeURIComponent(String(row[idColumn]))}`} class="ac-table__move">
+                <button
+                  type="submit"
+                  name="dir"
+                  value="up"
+                  class="ac-table__move-button"
+                  data-ac-move="up"
+                  aria-label={m.moveUp}
+                  title={m.moveUp}
+                  disabled={reorder!.isFirstPage && i === 0}
+                >
+                  <Icon name="chevron-up" size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="submit"
+                  name="dir"
+                  value="down"
+                  class="ac-table__move-button"
+                  data-ac-move="down"
+                  aria-label={m.moveDown}
+                  title={m.moveDown}
+                  disabled={reorder!.isLastPage && i === rows.length - 1}
+                >
+                  <Icon name="chevron-down" size={14} aria-hidden="true" />
+                </button>
+              </form>
+              </div>
             </td>
           ) : null}
           {columns.map(col => {
@@ -170,10 +223,23 @@ const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 
       ))}
     </tbody>
   </table>
+  {reorderable ? (
+    <p
+      class="ac-table__status"
+      role="status"
+      aria-live="polite"
+      data-ac-reorder-status
+      data-saving={m.savingOrder}
+      data-saved={m.orderSaved}
+      data-failed={m.orderSaveFailed}
+      data-reloading={m.reloading}
+    ></p>
+  ) : null}
 </div>
 
-{/* Selection and shift-click sorting. Without JS the plain sort links still
-    work (one column at a time) and the checkboxes still submit. */}
+{/* Selection, shift-click sorting and drag reordering. Without JS the plain
+    sort links still work (one column at a time), the checkboxes still submit
+    and the move buttons still reorder. */}
 <script is:inline>
   (function () {
     var wrap = document.currentScript.previousElementSibling;
@@ -200,6 +266,108 @@ const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 
       url.searchParams.delete('page');
       window.location.href = url.pathname + url.search;
     });
+
+    // Drag reordering. Pointer events cover mouse, pen and touch alike. The
+    // dragged row never leaves the DOM — its neighbours are moved around it — so
+    // the gesture isn't interrupted part-way.
+    var tbody = table.querySelector('tbody[data-ac-reorder]');
+    if (tbody) {
+      var status = wrap.querySelector('[data-ac-reorder-status]');
+      var rowsOf = function () { return [].slice.call(tbody.querySelectorAll('tr[data-ac-id]')); };
+      var phrase = function (key) { return status ? status.getAttribute('data-' + key) || '' : ''; };
+      var say = function (text, isError) {
+        if (!status) return;
+        status.textContent = text;
+        status.classList.toggle('ac-table__status--error', Boolean(isError));
+      };
+      // The edge rows' buttons follow the rows, since a drag changes which are first and last
+      var syncButtons = function () {
+        var rows = rowsOf();
+        var firstPage = tbody.hasAttribute('data-ac-first-page');
+        var lastPage = tbody.hasAttribute('data-ac-last-page');
+        rows.forEach(function (row, i) {
+          var up = row.querySelector('[data-ac-move="up"]');
+          var down = row.querySelector('[data-ac-move="down"]');
+          if (up) up.disabled = firstPage && i === 0;
+          if (down) down.disabled = lastPage && i === rows.length - 1;
+        });
+      };
+
+      var dragging = null;
+      var before = [];
+      // Saves run one at a time so quick successive drags reach the server in order
+      var queue = Promise.resolve();
+
+      var save = function (ids) {
+        say(phrase('saving'));
+        queue = queue.then(function () {
+          var body = new URLSearchParams();
+          ids.forEach(function (id) { body.append('ids', id); });
+          return fetch(tbody.getAttribute('data-ac-reorder'), {
+            method: 'POST',
+            body: body,
+            credentials: 'same-origin',
+            headers: { accept: 'application/json' },
+          })
+            .then(function (res) {
+              return res.json().catch(function () { return {}; }).then(function (json) {
+                if (!res.ok || !json.ok) throw new Error(json.error || phrase('failed'));
+              });
+            })
+            .then(function () { say(phrase('saved')); })
+            .catch(function (err) {
+              // The page no longer matches the server, so reload to show the truth
+              say(err.message + ' ' + phrase('reloading'), true);
+              setTimeout(function () { window.location.reload(); }, 1500);
+            });
+        });
+      };
+
+      var onMove = function (e) {
+        if (!dragging) return;
+        e.preventDefault();
+        var y = e.clientY;
+        var prev, next, box;
+        while ((prev = dragging.previousElementSibling) && (box = prev.getBoundingClientRect()) && y < box.top + box.height / 2) {
+          tbody.insertBefore(prev, dragging.nextElementSibling);
+        }
+        while ((next = dragging.nextElementSibling) && (box = next.getBoundingClientRect()) && y > box.top + box.height / 2) {
+          tbody.insertBefore(next, dragging);
+        }
+        // Nudge the page along when dragging near the top or bottom edge
+        if (y < 40) window.scrollBy(0, -12);
+        else if (y > window.innerHeight - 40) window.scrollBy(0, 12);
+      };
+
+      var onEnd = function () {
+        if (!dragging) return;
+        dragging.classList.remove('ac-table__row--dragging');
+        dragging = null;
+        document.documentElement.classList.remove('ac-dragging');
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onEnd);
+        document.removeEventListener('pointercancel', onEnd);
+
+        var after = rowsOf();
+        var moved = after.some(function (row, i) { return row !== before[i]; });
+        if (!moved) return;
+        syncButtons();
+        save(after.map(function (row) { return row.getAttribute('data-ac-id'); }));
+      };
+
+      tbody.addEventListener('pointerdown', function (e) {
+        var grip = e.target.closest('[data-ac-grip]');
+        if (!grip || e.button !== 0) return;
+        e.preventDefault();
+        dragging = grip.closest('tr');
+        before = rowsOf();
+        dragging.classList.add('ac-table__row--dragging');
+        document.documentElement.classList.add('ac-dragging');
+        document.addEventListener('pointermove', onMove);
+        document.addEventListener('pointerup', onEnd);
+        document.addEventListener('pointercancel', onEnd);
+      });
+    }
 
     var all = table.querySelector('[data-ac-select-all]');
     if (!all) return;
