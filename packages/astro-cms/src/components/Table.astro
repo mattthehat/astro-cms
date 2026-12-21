@@ -30,12 +30,17 @@ type Props = {
    * row off the ends of the whole list.
    */
   reorder?: ReorderState & { isFirstPage: boolean; isLastPage: boolean };
+  /**
+   * How the table fits a narrow container: `cards` (default) stacks each row
+   * as a labelled card; `scroll` keeps the table and scrolls it sideways.
+   */
+  layout?: 'cards' | 'scroll';
   messages?: CmsMessages;
 };
 
 const {
   columns, rows, caption, emptyMessage = 'Nothing to show yet.', actions = [],
-  url, order = [], selectionForm, idColumn = 'id', reorder, messages: m = defaultMessages,
+  url, order = [], selectionForm, idColumn = 'id', reorder, layout = 'cards', messages: m = defaultMessages,
 } = Astro.props;
 
 const EMPTY = m.empty;
@@ -83,17 +88,24 @@ const columnAlign = (col: Column): Column['align'] => {
 };
 const aligns = new Map(columns.map(col => [col.key, columnAlign(col)]));
 
+// As cards, the header row only carries the select-all box and the sort
+// toggles, so it is dropped when there are neither
+const headControls = selectable || Boolean(url && columns.some(col => col.sortable));
+
 const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 0) + (reorderable ? 1 : 0);
 ---
 
-<div class="ac-table-wrap">
+<div class:list={['ac-table-wrap', `ac-table-wrap--${layout}`]}>
   <table class="ac-table" data-ac-order={JSON.stringify(order)}>
     {caption ? <caption class="ac-table__caption">{caption}</caption> : null}
-    <thead>
+    <thead class:list={['ac-table__head', { 'ac-table__head--bare': !headControls }]}>
       <tr>
         {selectable ? (
           <th scope="col" class="ac-table__th ac-table__cell--centre ac-table__select">
-            <input type="checkbox" class="ac-check" data-ac-select-all aria-label={m.selectAll} />
+            <label class="ac-table__select-all">
+              <input type="checkbox" class="ac-check" data-ac-select-all aria-label={m.selectAll} />
+              <span class="ac-table__select-all-text" aria-hidden="true">{m.selectAll}</span>
+            </label>
           </th>
         ) : null}
         {reorderable ? (
@@ -108,7 +120,7 @@ const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 
             const dir = active ? order[pos].dir : null;
             const nextDir = dir === 'asc' ? 'desc' : 'asc';
             return (
-              <th scope="col" class={cls} aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+              <th scope="col" class={`${cls} ac-table__th--sortable`} aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}>
                 <a
                   class:list={['ac-table__sort', { 'ac-table__sort--active': active }]}
                   href={sortHref(col.key, nextDir)}
@@ -193,10 +205,13 @@ const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 
           ) : null}
           {columns.map(col => {
             const align = aligns.get(col.key);
-            return <td class={`ac-table__td${align ? ` ac-table__cell--${align}` : ''}`}><Cell content={cell(col, row)} /></td>;
+            // data-label heads the value when the row is shown as a card
+            return <td class={`ac-table__td${align ? ` ac-table__cell--${align}` : ''}`} data-label={col.label}><Cell content={cell(col, row)} /></td>;
           })}
           {actions.length > 0 ? (
             <td class="ac-table__td ac-table__td--actions">
+              {/* Flex lives on this wrapper: a flex <td> stops being a table cell */}
+              <div class="ac-table__actions">
               {actions.filter(action => !action.show || action.show(row)).map(action => (
                 'href' in action ? (
                   <a class={`ac-table__action${action.variant ? ` ac-table__action--${action.variant}` : ''}`} href={action.href(row)}>
@@ -217,6 +232,7 @@ const totalCols = columns.length + (actions.length ? 1 : 0) + (selectable ? 1 : 
                   </form>
                 )
               ))}
+              </div>
             </td>
           ) : null}
         </tr>

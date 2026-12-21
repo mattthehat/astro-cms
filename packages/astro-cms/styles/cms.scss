@@ -38,6 +38,9 @@ $cell-variants: (
 
 .ac-cms {
     color: $text;
+    // Hosts often place the CMS in a flex or grid column, whose items won't
+    // shrink below their content by default
+    min-width: 0;
 }
 
 // ─── Breadcrumb (scoped child resources) ─────────────────────────────────────
@@ -387,6 +390,12 @@ $cell-variants: (
 // ─── Table ───────────────────────────────────────────────────────────────────
 
 .ac-table-wrap {
+    // Inline-size containment: the wrap takes its width from the page, never
+    // from the table. Without it a wide table's minimum width passed up through
+    // any flex or grid ancestor of the host layout (a sidebar beside `main`,
+    // say), so the whole page stretched instead of the table scrolling here.
+    // It is also the container the card layout below responds to.
+    @include container(ac-table);
     width: 100%;
     overflow-x: auto;
     border: 1px solid $border;
@@ -645,12 +654,27 @@ $cell-variants: (
         }
 
         &--actions {
-            display: flex;
-            align-items: center;
-            justify-content: flex-end;
-            gap: 0.5rem;
             white-space: nowrap;
         }
+    }
+
+    &__actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 0.5rem;
+    }
+
+    &__select-all {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        cursor: pointer;
+    }
+
+    // The checkbox's aria-label names it; this text only shows on cards
+    &__select-all-text {
+        display: none;
     }
 
     &__row:last-child &__td {
@@ -707,6 +731,137 @@ $cell-variants: (
             &:focus-visible {
                 outline-color: $error;
             }
+        }
+    }
+}
+
+// ─── Table as cards (narrow containers) ──────────────────────────────────────
+
+// Under 40rem a row of many columns can't be read without scrolling sideways,
+// so each row becomes a card whose cells stack, each headed by its column label
+// (data-label). The header keeps only what stands on its own: select-all and
+// the sort toggles, as a row of chips. Opt out with `mobile: 'scroll'`.
+@container ac-table (max-width: 40rem) {
+    .ac-table-wrap--cards {
+        .ac-table,
+        .ac-table > tbody,
+        .ac-table__td {
+            display: block;
+        }
+
+        .ac-table__head {
+            display: block;
+            border-bottom: 1px solid $border;
+
+            > tr {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 0.5rem;
+                padding: 0.75rem 1rem;
+            }
+
+            &--bare {
+                display: none;
+            }
+        }
+
+        .ac-table__th {
+            display: none;
+            width: auto;
+            padding: 0;
+            border: none;
+        }
+
+        .ac-table__th.ac-table__select,
+        .ac-table__th--sortable {
+            display: block;
+        }
+
+        .ac-table__th.ac-table__select {
+            margin-right: 0.25rem;
+        }
+
+        .ac-table__select-all-text {
+            display: inline;
+            font-weight: 500;
+            text-transform: none;
+            letter-spacing: normal;
+        }
+
+        .ac-table__th--sortable .ac-table__sort {
+            padding: 0.2rem 0.6rem;
+            border: 1px solid $border;
+            border-radius: 999px;
+            font-size: 0.75rem;
+        }
+
+        .ac-table__sort--active {
+            border-color: color-mix(in srgb, $primary 45%, transparent);
+            background-color: color-mix(in srgb, $primary 8%, transparent);
+        }
+
+        // Selection and the reorder controls share a strip at the top of the
+        // card; every other cell takes a full line below it
+        .ac-table > tbody > tr {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.5rem 0.75rem;
+            padding: 0.875rem 1rem;
+            border-bottom: 1px solid $border;
+
+            &:last-child {
+                border-bottom: none;
+            }
+        }
+
+        .ac-table__td {
+            flex: 1 1 100%;
+            min-width: 0;
+            padding: 0;
+            border: none;
+            text-align: left;
+            overflow-wrap: anywhere;
+        }
+
+        .ac-table__select,
+        .ac-table__reorder {
+            flex: none;
+            width: auto;
+        }
+
+        .ac-table__td[data-label] {
+            display: grid;
+            grid-template-columns: minmax(5rem, 35%) minmax(0, 1fr);
+            align-items: baseline;
+            // Pills and thumbnails keep their own width instead of stretching
+            justify-items: start;
+            gap: 0.75rem;
+
+            &::before {
+                content: attr(data-label);
+                font-size: 0.75rem;
+                font-weight: 600;
+                text-transform: uppercase;
+                letter-spacing: 0.03em;
+                color: $text-muted;
+            }
+        }
+
+        .ac-table__td--empty {
+            text-align: center;
+            padding: 1rem 0;
+        }
+
+        .ac-table__td--actions {
+            padding-top: 0.25rem;
+            white-space: normal;
+        }
+
+        .ac-table__actions {
+            flex-wrap: wrap;
+            justify-content: flex-start;
         }
     }
 }

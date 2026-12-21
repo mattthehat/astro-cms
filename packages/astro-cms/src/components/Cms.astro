@@ -162,6 +162,7 @@ const backLabel = m.backTo(nav ? m.childList(nav.parentLabel, plural) : plural.t
         order={state.order}
         idColumn={state.idColumn}
         selectionForm={state.bulkActions.length > 0 ? 'ac-bulk' : undefined}
+        layout={config.mobile ?? 'cards'}
         emptyMessage={state.trash ? m.noneDeleted(plural) : m.noneMatch(plural)}
         messages={m}
         actions={state.actions}

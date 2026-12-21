@@ -218,6 +218,60 @@ describe('row actions', () => {
   })
 })
 
+describe('narrow layout', () => {
+  it('labels every data cell with its column header, for the card layout', async () => {
+    const { document } = await load(resource(), '/admin/things', adapter())
+
+    expect(document.querySelector('.ac-table-wrap')!.classList.contains('ac-table-wrap--cards')).toBe(true)
+    const row = document.querySelector('tbody tr')!
+    expect([...row.querySelectorAll('td[data-label]')].map((td) => td.getAttribute('data-label')))
+      .toEqual(['Name', 'City', 'Likes', 'Live'])
+    // Selection and actions cells carry no label: they aren't fields
+    expect(row.querySelector('.ac-table__select')!.hasAttribute('data-label')).toBe(false)
+    expect(row.querySelector('.ac-table__td--actions')!.hasAttribute('data-label')).toBe(false)
+  })
+
+  it('keeps the actions cell a table cell, with the buttons laid out inside it', async () => {
+    const { document } = await load(resource(), '/admin/things', adapter())
+
+    const td = document.querySelector('.ac-table__td--actions')!
+    expect(td.children).toHaveLength(1)
+    expect(td.children[0].classList.contains('ac-table__actions')).toBe(true)
+    expect(td.querySelectorAll('.ac-table__actions > .ac-table__action, .ac-table__actions > form').length).toBeGreaterThan(0)
+  })
+
+  it('marks the headers that stay visible on cards', async () => {
+    const { document } = await load(resource(), '/admin/things', adapter())
+
+    expect([...document.querySelectorAll('th.ac-table__th--sortable a[data-ac-sort]')].map((a) => a.getAttribute('data-ac-sort')))
+      .toEqual(['name', 'city', 'likes'])
+    expect(document.querySelector('thead')!.classList.contains('ac-table__head--bare')).toBe(false)
+  })
+
+  it('drops the card header when it has no select-all and no sort toggles', async () => {
+    const config = defineResource({
+      table: 'things',
+      idColumn: 'id',
+      basePath: '/admin/things',
+      singular: 'thing',
+      canDelete: () => false,
+      fields: { name: { label: 'Name', list: true } },
+    }) as unknown as ResourceConfig
+    const { document } = await load(config, '/admin/things', adapter())
+
+    expect(document.querySelector('thead')!.classList.contains('ac-table__head--bare')).toBe(true)
+  })
+
+  it("keeps a sideways-scrolling table with mobile: 'scroll'", async () => {
+    const config = { ...resource(), mobile: 'scroll' } as ResourceConfig
+    const { document } = await load(config, '/admin/things', adapter())
+
+    const wrap = document.querySelector('.ac-table-wrap')!
+    expect(wrap.classList.contains('ac-table-wrap--scroll')).toBe(true)
+    expect(wrap.classList.contains('ac-table-wrap--cards')).toBe(false)
+  })
+})
+
 describe('export link', () => {
   it('carries the active search so the file matches the screen', async () => {
     const db = adapter()

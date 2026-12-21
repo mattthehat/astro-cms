@@ -9,7 +9,7 @@
   "dependencies": {
     "@astrojs/node": "^11.1.6",
     "@mattthehat/astro-cms": "workspace:*",
-    "@mattthehat/astro-forms": "^0.2.1",
+    "@mattthehat/astro-forms": "^0.2.3",
     "astro": "^7.3.3"
   }
 }

@@ -145,6 +145,12 @@ export type ResourceConfig<FM extends CmsFieldMap = CmsFieldMap> = {
    * accepted from `?perPage=`, so the query string can't ask for a huge page.
    */
   perPageOptions?: number[]
+  /**
+   * How the list fits a narrow screen (under about 40rem of width): `cards`
+   * (default) shows each row as a labelled card; `scroll` keeps the table and
+   * scrolls it sideways.
+   */
+  mobile?: 'cards' | 'scroll'
   /** Offer a CSV export of the current filtered/sorted list */
   csv?: boolean | { filename?: string; maxRows?: number }
   /**

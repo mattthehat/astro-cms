@@ -23,6 +23,7 @@ and tests.
 - Zero runtime dependencies; icons are inline SVG. Styles ship precompiled; theming
   via `--ac-*` CSS custom properties.
 - Works without client-side JavaScript: plain forms, links and redirects.
+- Responsive list: rows become labelled cards on narrow screens.
 
 ## Installation
 
@@ -355,6 +356,23 @@ page on screen. Enabling `csv` means `runCmsResource` can return a `Response`:
 if ('redirect' in result) return Astro.redirect(result.redirect);
 if ('response' in result) return result.response;
 ```
+
+### Narrow screens
+
+On a phone, or any container under about 40rem wide, the list table switches to
+cards: each row stacks its cells, each headed by its column label, with the row
+actions below. The header shrinks to the select-all checkbox and a row of sort
+toggles. The switch uses a container query on the table's own wrapper, so a table
+in a narrow sidebar or split pane gets cards too, whatever the viewport width.
+
+To keep the table and scroll it sideways instead:
+
+```ts
+mobile: 'scroll',
+```
+
+Either way the table never widens the page. A table wider than its space scrolls
+inside its own box, even when the host layout puts the CMS in a flex or grid column.
 
 ## Filters
 
