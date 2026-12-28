@@ -180,6 +180,23 @@ describe('per-page', () => {
     expect(bogus.listing.perPage).toBe(3)
   })
 
+  it('defaults to the first choice, so the picker shows the size in use', async () => {
+    const config = variant()
+    delete config.perPage
+    config.perPageOptions = [2, 4]
+    const state = listState(await run(config, '/admin/things', { adapter: memoryAdapter({ things: seed() }) }))
+    expect(state.listing).toMatchObject({ perPage: 2, totalPages: 2 })
+    expect(state.perPageOptions).toEqual([2, 4])
+  })
+
+  it('adds perPage to the choices when it is not one of them', async () => {
+    const config = variant()
+    config.perPageOptions = [2, 4]
+    const state = listState(await run(config, '/admin/things', { adapter: memoryAdapter({ things: seed() }) }))
+    expect(state.listing.perPage).toBe(3)
+    expect(state.perPageOptions).toEqual([2, 3, 4])
+  })
+
   it('offers no picker unless perPageOptions is set', async () => {
     const adapter = memoryAdapter({ things: seed() })
     expect(listState(await run(resource(), '/admin/things', { adapter })).perPageOptions).toEqual([])
@@ -584,6 +601,21 @@ describe('view', () => {
 })
 
 describe('delete', () => {
+  it('hands queued flash messages to the next page once, and clears the cookie', async () => {
+    const adapter = memoryAdapter({ things: seed() })
+    const cookies = fakeCookies()
+    const deleted = await run(resource(), '/admin/things?action=delete&id=1', { adapter, method: 'POST', cookies })
+    expect(deleted).toHaveProperty('redirect')
+    // Still queued: a redirect renders nothing
+    expect(cookies.store.has('ac_flash')).toBe(true)
+
+    const first = listState(await run(resource(), '/admin/things', { adapter, cookies }))
+    expect(first.flashes).toEqual([{ variant: 'success', message: expect.stringContaining('deleted') }])
+    expect(cookies.store.has('ac_flash')).toBe(false)
+
+    expect(listState(await run(resource(), '/admin/things', { adapter, cookies })).flashes).toEqual([])
+  })
+
   it('deletes on POST and redirects with flash', async () => {
     const adapter = memoryAdapter({ things: seed() })
     const cookies = fakeCookies()

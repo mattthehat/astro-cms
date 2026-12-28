@@ -14,7 +14,7 @@ import {
   defaultVisibleColumns, applyComputed, exportColumns, toCsv, type ViewItem,
   type DisplayOptions, type RelationLabels,
 } from './cms'
-import { setFlash, type FlashItem } from './flash'
+import { setFlash, takeFlash, type FlashItem } from './flash'
 
 export type { FlashItem } from './flash'
 export { pluralise } from './messages'
@@ -139,10 +139,12 @@ export type ResourceConfig<FM extends CmsFieldMap = CmsFieldMap> = {
   fields: FM
   filters?: CmsFilters | (() => CmsFilters | Promise<CmsFilters>)
   defaultSort?: SortSpec | SortSpec[]
+  /** Rows per page. Defaults to the first of `perPageOptions`, or 10 without them */
   perPage?: number
   /**
    * Offer a page-size picker with these choices. Only a value from this list is
    * accepted from `?perPage=`, so the query string can't ask for a huge page.
+   * `perPage` is added to the choices if it isn't one of them.
    */
   perPageOptions?: number[]
   /**
@@ -247,6 +249,8 @@ type ScopedState = {
   scopeNav?: ScopeNav
   /** Every piece of UI text, already merged from defaults, run context and resource */
   messages: CmsMessages
+  /** Queued flash messages, taken from the cookie by `runCmsResource` */
+  flashes?: FlashItem[]
 }
 
 /** What the list view needs to offer manual reordering */
@@ -454,6 +458,19 @@ const defaultActions = (
  * list/form/view. All logic lives here so resource pages stay declarative.
  */
 export const runCmsResource = async <FM extends CmsFieldMap>(
+  config: ResourceConfig<FM>,
+  ctx: CmsRunContext
+): Promise<CmsResult> => {
+  const result = await runResource(config, ctx)
+  // Taken here, in the page's frontmatter, not in <Cms />: Astro has sent the
+  // headers by the time a component renders, too late to clear the cookie, and
+  // the messages would show again on the next pages. Only when a page is about
+  // to render, so messages queued before a redirect survive it.
+  if ('state' in result) result.state.flashes = takeFlash(ctx.cookies)
+  return result
+}
+
+const runResource = async <FM extends CmsFieldMap>(
   config: ResourceConfig<FM>,
   ctx: CmsRunContext
 ): Promise<CmsResult> => {
@@ -1122,8 +1139,14 @@ export const runCmsResource = async <FM extends CmsFieldMap>(
     : reorderColumn ? manualOrder : [{ column: idColumn, dir: 'asc' }]
   const order = parseOrder(params, reorderColumn ? [...new Set([...sortable, reorderColumn])] : sortable, fallbackOrder)
 
-  const perPageOptions = config.perPageOptions ?? []
-  const perPage = parsePerPage(params, perPageOptions, config.perPage ?? 10)
+  const choices = config.perPageOptions ?? []
+  const defaultPerPage = config.perPage ?? choices[0] ?? 10
+  // The picker has to be able to show the size in use: with the default missing
+  // from it, the browser displays the first choice instead
+  const perPageOptions = choices.length === 0 || choices.includes(defaultPerPage)
+    ? choices
+    : [...choices, defaultPerPage].sort((a, b) => a - b)
+  const perPage = parsePerPage(params, perPageOptions, defaultPerPage)
 
   const listable = listableColumns(fields)
   const visibleColumns = parseColumns(params, listable.map((c) => c.key), defaultVisibleColumns(fields))

@@ -348,7 +348,8 @@ csv: true,                      // or { filename: 'gigs.csv', maxRows: 5000 }
 ```
 
 `?perPage=` only accepts a value from `perPageOptions`, so the query string cannot
-ask for an unbounded page. The column picker writes `?cols=`, and the CSV export
+ask for an unbounded page. Lists open with `perPage` rows, or the first choice if it
+isn't set; a `perPage` missing from the choices is added to them. The column picker writes `?cols=`, and the CSV export
 covers every row matching the current search, filters and ordering — not just the
 page on screen. Enabling `csv` means `runCmsResource` can return a `Response`:
 
@@ -863,8 +864,8 @@ are inferred.
 
 ### Flash messages
 
-`runCmsResource` queues flash messages on its redirects and `<Cms />` renders them
-once. The helpers are exported (`setFlash(cookies, items)` / `takeFlash(cookies)`)
+`runCmsResource` queues flash messages on its redirects, takes them from the cookie
+before the next page renders, and `<Cms />` shows them once. The helpers are exported (`setFlash(cookies, items)` / `takeFlash(cookies)`)
 if your hooks or surrounding pages want to queue their own.
 
 ## License

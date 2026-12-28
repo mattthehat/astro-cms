@@ -24,8 +24,9 @@ const plural = resourcePlural(config, m);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const params = url.searchParams;
 
-// Read-once flash messages from the cookie (set by the resource on redirect)
-const flashes = takeFlash(Astro.cookies);
+// Read-once flash messages, already taken from the cookie by runCmsResource.
+// The fallback is only for a state built by hand.
+const flashes = state.flashes ?? takeFlash(Astro.cookies);
 
 const title =
   state.mode === 'form'
