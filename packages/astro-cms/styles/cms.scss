@@ -396,6 +396,9 @@ $cell-variants: (
     // say), so the whole page stretched instead of the table scrolling here.
     // It is also the container the card layout below responds to.
     @include container(ac-table);
+    // Holds the absolutely positioned .ac-sr-only labels (the actions heading):
+    // without it they escape the scroll box and the page scrolls sideways too.
+    position: relative;
     width: 100%;
     overflow-x: auto;
     border: 1px solid $border;
@@ -732,6 +735,29 @@ $cell-variants: (
                 outline-color: $error;
             }
         }
+    }
+}
+
+// ─── Row actions stay in view ────────────────────────────────────────────────
+
+// A table wider than its space scrolls sideways; its row actions stay pinned to
+// the right edge rather than scrolling out of sight. Not below 40rem: there
+// (with `mobile: 'scroll'`) they would cover too much of the table.
+@container ac-table (min-width: 40.01rem) {
+    .ac-table__td--actions {
+        position: sticky;
+        right: 0;
+        background-color: $surface;
+        box-shadow: -1px 0 0 $border;
+    }
+
+    // Opaque versions of the row's own colours, so nothing shows through
+    .ac-table__row:hover .ac-table__td--actions {
+        background-color: color-mix(in srgb, $primary 3%, $surface);
+    }
+
+    .ac-table__row--dragging .ac-table__td--actions {
+        background-color: color-mix(in srgb, $primary 8%, $surface);
     }
 }
 

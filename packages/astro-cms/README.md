@@ -373,6 +373,7 @@ mobile: 'scroll',
 
 Either way the table never widens the page. A table wider than its space scrolls
 inside its own box, even when the host layout puts the CMS in a flex or grid column.
+From 40rem up, the row actions stay pinned to the right edge while it scrolls.
 
 ## Filters
 
